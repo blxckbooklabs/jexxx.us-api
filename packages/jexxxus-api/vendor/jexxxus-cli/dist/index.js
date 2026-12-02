@@ -21,6 +21,7 @@ import { runAgent } from "./lib/blxckchat/agent-loop.js";
 import { startInteractiveChat } from "./lib/blxckchat/repl-ui.js";
 import { logCrash } from "./lib/blxckchat/crash-log.js";
 import { loadCredentials, saveCredentials, deleteCredentials, getTokenExpiryMinutes, ensureValidToken, promptYesNo, runInteractiveDeviceLogin, refreshAccessTokenViaServer, } from "./lib/auth.js";
+import { getCurrentVersion, notifyAndRefreshUpdateInBackground, runSelfUpdate, } from "./lib/updater.js";
 /** Rename the terminal tab/window title (OSC 2) — same technique OpenCode uses. */
 function setTerminalTitle(title) {
     if (!process.stdout.isTTY)
@@ -38,10 +39,33 @@ function printBanner() {
     console.log(gradient(["#FF1A8C", "#FFB6C1"])(`                            ${randomMessage}\n`));
 }
 async function launchBlxckchat(prompt, options) {
-    const storedConfig = resolveStartupProvider(options.provider);
+    let storedConfig = resolveStartupProvider(options.provider);
     if (!storedConfig) {
-        console.error(chalk.red("[ERROR] No BLXCKCHAT provider configured yet. Run 'jexxxus blxckchat configure' first."));
-        process.exit(1);
+        // Interactive first-run onboarding wizard (zero .env required)
+        if (!prompt && process.stdin.isTTY && process.stdout.isTTY) {
+            printBanner();
+            console.log(chalk.cyan("Welcome to JEXXXUS CLI — First-Run Setup\n"));
+            if (!loadCredentials({ quiet: true })) {
+                const wantLogin = await promptYesNo("Sign in to your JEXXXUS account now (browser login via secure.jexxx.us)?");
+                if (wantLogin) {
+                    try {
+                        const creds = await runInteractiveDeviceLogin();
+                        saveCredentials(creds);
+                        console.log(chalk.green(`✓ Signed in as ${creds.email || creds.userId}\n`));
+                    }
+                    catch (err) {
+                        console.log(chalk.yellow(`Skipped sign-in (${err instanceof Error ? err.message : "cancelled"}). You can run 'jexxxus auth login' anytime.\n`));
+                    }
+                }
+            }
+            console.log(chalk.dim("Next, connect your AI model provider (Anthropic, OpenAI, or local Ollama):\n"));
+            await runConfigureFlow();
+            storedConfig = resolveStartupProvider(options.provider);
+        }
+        if (!storedConfig) {
+            console.error(chalk.red("[ERROR] No BLXCKCHAT provider configured yet. Run 'jexxxus blxckchat configure' first."));
+            process.exit(1);
+        }
     }
     const provider = resolveProvider(storedConfig);
     const tools = resolveBlxckchatTools({
@@ -78,7 +102,7 @@ const program = new Command();
 program
     .name("jexxxus")
     .description("JEXXXUS CLI — unified control plane for the JEXXXUS Ecosystem")
-    .version("1.0.0")
+    .version(getCurrentVersion())
     .argument("[prompt]", "One-shot prompt for BLXCKCHAT. Omit to enter interactive REPL mode.")
     .option("-p, --provider <name>", "Named provider config to use for this invocation")
     .option("--resume", "Resume the last autosaved BLXCKCHAT session")
@@ -100,6 +124,9 @@ program
         cmd = cmd.parent;
     }
     printBanner();
+    if (actionCommand.name() !== "update") {
+        notifyAndRefreshUpdateInBackground();
+    }
 })
     .action(async (prompt, options) => {
     await launchBlxckchat(prompt, options);
@@ -564,6 +591,24 @@ blxckchatCmd
     .option("--shell", "Opt in to shell access for this session (off by default; every call still requires confirmation and is checked against a hard blocklist)")
     .action(async (prompt, options) => {
     await launchBlxckchat(prompt, options);
+});
+program
+    .command("update")
+    .description("Check for and install the latest version of JEXXXUS CLI from GitHub")
+    .option("--check", "Only check if an update is available without installing")
+    .option("-f, --force", "Reinstall even if already on the latest version")
+    .action(async (options) => {
+    try {
+        await runSelfUpdate({
+            checkOnly: Boolean(options.check),
+            force: Boolean(options.force),
+        });
+        process.exit(0);
+    }
+    catch (err) {
+        console.error(chalk.red(`[ERROR] ${err instanceof Error ? err.message : "Update failed"}`));
+        process.exit(1);
+    }
 });
 program
     .command("shell")

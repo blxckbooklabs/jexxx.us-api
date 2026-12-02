@@ -73,6 +73,25 @@ export async function getToolsSchemaPayload() {
   };
 }
 
+const WRITE_WINDOW_MS = 60_000;
+const WRITE_MAX_PER_USER = 25;
+const userWriteBuckets = new Map<string, number[]>();
+
+function checkUserWriteRateLimit(userId: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const cutoff = now - WRITE_WINDOW_MS;
+  const recent = (userWriteBuckets.get(userId) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= WRITE_MAX_PER_USER) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + WRITE_WINDOW_MS - now) / 1000));
+    userWriteBuckets.set(userId, recent);
+    return { allowed: false, retryAfterSec };
+  }
+  recent.push(now);
+  userWriteBuckets.set(userId, recent);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
 export const toolsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   fastify.post("/execute", async (request: FastifyRequest, reply: FastifyReply) => {
     const session = await requireAccountSession(request, reply);
@@ -110,22 +129,65 @@ export const toolsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) 
       });
     }
 
+    const userId = session.creds.userId;
+
+    // Per-Clerk-user write rate limiting for destructive/mutating tools
+    if (entry.requiresConfirmation) {
+      const rl = checkUserWriteRateLimit(userId);
+      if (!rl.allowed) {
+        (reply as any).header?.("Retry-After", String(rl.retryAfterSec));
+        (request as any).log?.warn?.(
+          { audit: true, userId, tool: normalized, rateLimited: true, retryAfterSec: rl.retryAfterSec },
+          "tools.execute.rate_limited",
+        );
+        return reply.status(429).send({
+          error: "rate_limited",
+          message: `Write rate limit exceeded for tool "${normalized}". Retry in ${rl.retryAfterSec}s.`,
+          retryAfterSec: rl.retryAfterSec,
+        });
+      }
+    }
+
     const sessionMod = await loadCliModule<{
+      runWithAccountSession?: <T>(
+        resolver: () => Promise<AccountSessionResult>,
+        fn: () => Promise<T>,
+      ) => Promise<T>;
       setAccountSessionResolver: (
         resolver: (() => Promise<AccountSessionResult>) | null,
       ) => void;
     }>("lib/account-data/session.js");
 
-    sessionMod.setAccountSessionResolver(async () => ({ ok: true, session }));
-
-    const userId = session.creds.userId;
-    (request as any).log?.info?.(
-      { userId, tool: normalized, confirmed: confirm === true },
-      "tools.execute",
-    );
+    const startedAt = Date.now();
+    const runIsolated = async (): Promise<string> => {
+      if (typeof sessionMod.runWithAccountSession === "function") {
+        return sessionMod.runWithAccountSession(
+          async () => ({ ok: true, session }),
+          () => entry.execute(args),
+        );
+      }
+      sessionMod.setAccountSessionResolver(async () => ({ ok: true, session }));
+      try {
+        return await entry.execute(args);
+      } finally {
+        sessionMod.setAccountSessionResolver(null);
+      }
+    };
 
     try {
-      const result = await entry.execute(args);
+      const result = await runIsolated();
+      (request as any).log?.info?.(
+        {
+          audit: true,
+          userId,
+          tool: normalized,
+          destructive: entry.requiresConfirmation,
+          confirmed: confirm === true,
+          durationMs: Date.now() - startedAt,
+          ok: true,
+        },
+        "tools.execute",
+      );
       return {
         executed_at: new Date().toISOString(),
         live: true,
@@ -134,13 +196,23 @@ export const toolsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) 
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      (request as any).log?.error?.(
+        {
+          audit: true,
+          userId,
+          tool: normalized,
+          destructive: entry.requiresConfirmation,
+          durationMs: Date.now() - startedAt,
+          ok: false,
+          error: message,
+        },
+        "tools.execute.failed",
+      );
       return reply.status(500).send({
         error: "tool_execution_failed",
         tool: normalized,
         message,
       });
-    } finally {
-      sessionMod.setAccountSessionResolver(null);
     }
   });
 };

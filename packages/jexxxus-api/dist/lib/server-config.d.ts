@@ -6,6 +6,10 @@ export type ApiSurface = "vault" | "full";
 /** Which route bundles are mounted. `vault` = account + tools only (OSS default). */
 export declare function getApiSurface(): ApiSurface;
 export declare function isVaultOnlySurface(): boolean;
+/**
+ * CORS allowlist. `JEXXXUS_CORS_ORIGINS` (comma-separated) is merged with
+ * REQUIRED_CORS_ORIGINS so env tightening cannot drop bible/veil TTS hosts.
+ */
 export declare function loadCorsOrigins(): string[];
 export declare function parseAuthorizedParties(): string[] | undefined;
 export declare function getRateLimitConfig(): {

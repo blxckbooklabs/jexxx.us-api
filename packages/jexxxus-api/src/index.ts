@@ -11,6 +11,7 @@ import { chatRoutes } from "./routes/v1/chat.js";
 import { solomonRoutes } from "./routes/v1/solomon.js";
 import { accountRoutes, getAccountSchemaPayload } from "./routes/v1/account.js";
 import { toolsRoutes, getToolsSchemaPayload } from "./routes/v1/tools.js";
+import { getOpenApiSpecPayload } from "./routes/v1/openapi.js";
 import { bibleRoutes } from "./routes/v1/bible.js";
 import { ttsRoutes } from "./routes/v1/tts.js";
 import {
@@ -72,6 +73,7 @@ const loadServer = async () => {
     vault: vaultStatus,
   }));
 
+  server.get("/api/v1/openapi.json", async () => getOpenApiSpecPayload());
   server.get("/api/v1/account/schema", async () => getAccountSchemaPayload());
   server.get("/api/v1/tools/schema", async () => getToolsSchemaPayload());
 

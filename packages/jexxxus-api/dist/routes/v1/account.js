@@ -47,12 +47,14 @@ export function getAccountSchemaPayload() {
         },
         description: "Live, RLS-scoped account data — same sources as BLXCKCHAT Kingdom Agent, JEXXXUS CLI account_query, and BLXCKBOOK/NXT dashboard exports. Replaces stale manual JSON uploads for agents.",
         endpoints: {
+            "GET /api/v1/openapi.json": "OpenAPI 3.1 machine-readable API specification (public, no auth)",
             "GET /api/v1/account/schema": "This machine-readable contract (public, no auth)",
             "GET /api/v1/tools/schema": "BLXCKCHAT tool catalog for Hermes (public, no auth)",
             "GET /api/v1/account/me": "Preflight — verify token + vault session (auth required)",
             "GET /api/v1/account/summary": "Vault counts and recent activity snapshot (auth required)",
             "GET /api/v1/account/export?target=all|blxckbook|nxt": "Full live JSON export (auth required)",
             "POST /api/v1/account/query": "Flexible account_query actions (auth required)",
+            "POST /api/v1/account/sync": "Sync local BLXCKBOOK export JSON (contacts + journal_entries) to user's RLS-scoped vault (auth required)",
             "POST /api/v1/tools/execute": "Execute bible_query, tv_query, veil_query, music_query, law_query, docs_query, vault tools (auth required)",
         },
         actions: ACTIONS,
@@ -174,6 +176,37 @@ export const accountRoutes = async (fastify) => {
             action: args.action,
             result: raw,
         };
+    });
+    fastify.post("/sync", async (request, reply) => {
+        const session = await requireAccountSession(request, reply);
+        if (!session)
+            return;
+        const syncSchema = z.object({
+            blxckbook: z.object({
+                contacts: z.array(z.unknown()).optional(),
+                journal_entries: z.array(z.unknown()).optional(),
+            }),
+        });
+        const parsed = syncSchema.safeParse(request.body);
+        if (!parsed.success) {
+            return reply.status(400).send({ error: "validation", details: parsed.error.flatten() });
+        }
+        const mutationsMod = await loadCliModule("lib/account-data/mutations.js");
+        const startedAt = Date.now();
+        try {
+            const summary = await mutationsMod.syncBlxckbookExport(session, parsed.data.blxckbook);
+            request.log?.info?.({ audit: true, userId: session.creds.userId, route: "account.sync", durationMs: Date.now() - startedAt, ok: true }, "account.sync");
+            return {
+                ok: true,
+                synced_at: new Date().toISOString(),
+                summary,
+            };
+        }
+        catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            request.log?.error?.({ audit: true, userId: session.creds.userId, route: "account.sync", durationMs: Date.now() - startedAt, ok: false, error: message }, "account.sync.failed");
+            return reply.status(500).send({ error: "sync_failed", message });
+        }
     });
 };
 //# sourceMappingURL=account.js.map
