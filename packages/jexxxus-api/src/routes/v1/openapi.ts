@@ -148,6 +148,36 @@ export async function getOpenApiSpecPayload() {
           responses: { "200": { description: "TV categories" } },
         },
       },
+      "/api/v1/tv/revalidate": {
+        post: {
+          summary: "Instant cache revalidation for live TV catalog (x-revalidate-secret or Super Admin JWT)",
+          responses: { "200": { description: "Cache revalidated" } },
+        },
+      },
+      "/api/v1/veil/articles": {
+        get: {
+          summary: "Live VEIL public article catalog (veil.jexxx.us)",
+          responses: { "200": { description: "VEIL articles" } },
+        },
+      },
+      "/api/v1/veil/revalidate": {
+        post: {
+          summary: "Instant cache revalidation for live VEIL catalog",
+          responses: { "200": { description: "Cache revalidated" } },
+        },
+      },
+      "/api/v1/music/catalog": {
+        get: {
+          summary: "Live JEXXXUS Music / Crucifly Records catalog (music.jexxx.us)",
+          responses: { "200": { description: "Music catalog" } },
+        },
+      },
+      "/api/v1/music/revalidate": {
+        post: {
+          summary: "Instant cache revalidation for live Music catalog",
+          responses: { "200": { description: "Cache revalidated" } },
+        },
+      },
       "/api/v1/tts": {
         post: {
           summary: "Synthesize speech via public Edge TTS",

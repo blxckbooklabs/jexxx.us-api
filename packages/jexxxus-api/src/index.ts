@@ -14,6 +14,8 @@ import { toolsRoutes, getToolsSchemaPayload } from "./routes/v1/tools.js";
 import { getOpenApiSpecPayload } from "./routes/v1/openapi.js";
 import { bibleRoutes } from "./routes/v1/bible.js";
 import { tvRoutes } from "./routes/v1/tv.js";
+import { veilRoutes } from "./routes/v1/veil.js";
+import { musicRoutes } from "./routes/v1/music.js";
 import { ttsRoutes } from "./routes/v1/tts.js";
 import {
   getApiSurface,
@@ -78,9 +80,11 @@ const loadServer = async () => {
   server.get("/api/v1/account/schema", async () => getAccountSchemaPayload());
   server.get("/api/v1/tools/schema", async () => getToolsSchemaPayload());
 
-  // Public read-only Bible & TV catalog surfaces (no provider cost).
+  // Public read-only Bible, TV, VEIL & Music catalog surfaces (no provider cost).
   server.register(bibleRoutes, { prefix: "/api/v1/bible" });
   server.register(tvRoutes, { prefix: "/api/v1/tv" });
+  server.register(veilRoutes, { prefix: "/api/v1/veil" });
+  server.register(musicRoutes, { prefix: "/api/v1/music" });
 
   // Public Edge TTS (Hermes-parity neural voice) — free, no provider key.
   // Mounted independently of chat/AI so vault surface still serves bible.jexxx.us.

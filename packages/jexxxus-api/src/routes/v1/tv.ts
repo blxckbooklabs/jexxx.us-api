@@ -9,6 +9,8 @@
  * metrics sync automatically across BLXCKCHAT, BLXCKCHAT Mini, and JEXXXUS | CLI.
  */
 
+import { authorizeRevalidateRequest } from "../../lib/revalidate-auth.js";
+
 const TV_BASE_URL = "https://tv.jexxx.us";
 const DEFAULT_SUPABASE_URL = "https://yhemdcbzdangqkthqfsd.supabase.co";
 const CACHE_TTL_MS = 60_000;
@@ -417,6 +419,34 @@ export async function tvRoutes(server: any) {
       reply.code(503);
       return {
         error: "tv_catalog_unavailable",
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  /**
+   * POST /api/v1/tv/revalidate — instant webhook/admin cache bust for api.videos
+   */
+  server.post("/revalidate", async (request: any, reply: any) => {
+    const auth = await authorizeRevalidateRequest(request);
+    if (!auth.ok) {
+      reply.code(auth.status);
+      return { error: "unauthorized", message: auth.message };
+    }
+    try {
+      catalogCache = null;
+      const fresh = await fetchLiveTvCatalog(true);
+      reply.header("Cache-Control", "no-store");
+      return {
+        ok: true,
+        via: auth.via,
+        totalVideos: fresh.videos.length,
+        fetchedAt: new Date(fresh.fetchedAt).toISOString(),
+      };
+    } catch (err) {
+      reply.code(503);
+      return {
+        error: "tv_revalidate_failed",
         message: err instanceof Error ? err.message : String(err),
       };
     }

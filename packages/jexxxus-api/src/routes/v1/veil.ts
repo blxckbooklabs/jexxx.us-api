@@ -1,0 +1,225 @@
+/**
+ * Public read-only VEIL live article catalog routes (/api/v1/veil/*).
+ *
+ * Syncs live from https://veil.jexxx.us/feed.xml with a 60s TTL cache +
+ * authenticated POST /api/v1/veil/revalidate instant cache bust.
+ */
+
+import { authorizeRevalidateRequest } from "../../lib/revalidate-auth.js";
+
+const VEIL_BASE_URL = "https://veil.jexxx.us";
+const CACHE_TTL_MS = 60_000;
+
+export interface PublicVeilArticle {
+  slug: string;
+  title: string;
+  description: string;
+  publishedAt: string;
+  author?: string;
+  category?: string;
+  url: string;
+  body: string;
+  bodyFormat: "html" | "markdown";
+}
+
+interface VeilCache {
+  fetchedAt: number;
+  articles: PublicVeilArticle[];
+}
+
+let veilCache: VeilCache | null = null;
+
+function decodeXml(value: string): string {
+  return value
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+function extractTag(block: string, tag: string): string | undefined {
+  const patterns = [
+    new RegExp(`<${tag}[^>]*><!\\[CDATA\\[([\\s\\S]*?)\\]\\]><\\/${tag}>`, "i"),
+    new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i"),
+  ];
+  for (const p of patterns) {
+    const m = block.match(p);
+    if (m?.[1]) return decodeXml(m[1].trim());
+  }
+  return undefined;
+}
+
+function slugFromUrl(url: string): string {
+  const parts = url.replace(/\/$/, "").split("/").filter(Boolean);
+  return (parts[parts.length - 1] ?? "").toLowerCase();
+}
+
+function parseRss(xml: string): PublicVeilArticle[] {
+  const items = xml.match(/<item>[\s\S]*?<\/item>/gi) ?? [];
+  const articles: PublicVeilArticle[] = [];
+
+  for (const item of items) {
+    const title = extractTag(item, "title");
+    const link = extractTag(item, "link");
+    if (!title || !link) continue;
+    const slug = slugFromUrl(link);
+    if (!slug) continue;
+
+    const description = extractTag(item, "description") ?? title;
+    const contentEncoded = extractTag(item, "content:encoded");
+    const pubDate = extractTag(item, "pubDate") ?? "";
+    const category = extractTag(item, "category");
+    const author = extractTag(item, "dc:creator") ?? extractTag(item, "author");
+
+    const article: PublicVeilArticle = {
+      slug,
+      title,
+      description,
+      publishedAt: pubDate,
+      url: link,
+      body: contentEncoded ?? description,
+      bodyFormat: contentEncoded ? "html" : "markdown",
+    };
+    if (category) article.category = category;
+    if (author) article.author = author;
+    articles.push(article);
+  }
+
+  return articles;
+}
+
+async function fetchLiveVeilCatalog(force = false): Promise<VeilCache> {
+  const now = Date.now();
+  if (!force && veilCache && now - veilCache.fetchedAt < CACHE_TTL_MS) {
+    return veilCache;
+  }
+
+  const resp = await fetch(`${VEIL_BASE_URL}/feed.xml`, {
+    headers: { Accept: "application/rss+xml, application/xml, text/xml, */*" },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!resp.ok) {
+    if (veilCache) return veilCache;
+    throw new Error(`VEIL feed fetch failed (${resp.status})`);
+  }
+
+  const xml = await resp.text();
+  const articles = parseRss(xml);
+  veilCache = { fetchedAt: now, articles };
+  return veilCache;
+}
+
+export async function veilRoutes(server: any) {
+  server.addHook("onSend", async (_req: any, reply: any) => {
+    if (!reply.getHeader("Cache-Control")) {
+      reply.header("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
+    }
+  });
+
+  server.get("/articles", async (request: any, reply: any) => {
+    try {
+      const query = (request.query ?? {}) as Record<string, string | undefined>;
+      const { articles, fetchedAt } = await fetchLiveVeilCatalog(query.refresh === "1");
+
+      let filtered = articles;
+      if (query.category?.trim()) {
+        const target = query.category.trim().toLowerCase();
+        filtered = filtered.filter((a) => a.category?.toLowerCase() === target);
+      }
+      if (query.q?.trim()) {
+        const needle = query.q.trim().toLowerCase();
+        filtered = filtered.filter((a) =>
+          `${a.title} ${a.description} ${a.category ?? ""} ${a.author ?? ""} ${a.slug}`
+            .toLowerCase()
+            .includes(needle),
+        );
+      }
+      const limit = query.limit ? Math.min(500, Math.max(1, Number(query.limit) || 500)) : 500;
+      const sliced = filtered.slice(0, limit);
+
+      return {
+        source: "veil-live",
+        baseUrl: VEIL_BASE_URL,
+        total: articles.length,
+        matched: filtered.length,
+        count: sliced.length,
+        fetchedAt: new Date(fetchedAt).toISOString(),
+        articles: sliced,
+      };
+    } catch (err) {
+      reply.code(503);
+      return {
+        error: "veil_catalog_unavailable",
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  server.get("/articles/:slug", async (request: any, reply: any) => {
+    try {
+      const slug = String(request.params?.slug ?? "").trim().toLowerCase();
+      const { articles } = await fetchLiveVeilCatalog(false);
+      const match = articles.find((a) => a.slug === slug) ?? null;
+      if (!match) {
+        reply.code(404);
+        return { error: "not_found", message: `VEIL article "${slug}" not found` };
+      }
+      return match;
+    } catch (err) {
+      reply.code(503);
+      return {
+        error: "veil_catalog_unavailable",
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  server.get("/categories", async (_request: any, reply: any) => {
+    try {
+      const { articles, fetchedAt } = await fetchLiveVeilCatalog(false);
+      const counts = new Map<string, number>();
+      for (const a of articles) {
+        if (a.category) counts.set(a.category, (counts.get(a.category) ?? 0) + 1);
+      }
+      return {
+        source: "veil-live",
+        fetchedAt: new Date(fetchedAt).toISOString(),
+        categories: [...counts.entries()]
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([name, count]) => ({ name, count })),
+      };
+    } catch (err) {
+      reply.code(503);
+      return {
+        error: "veil_catalog_unavailable",
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  server.post("/revalidate", async (request: any, reply: any) => {
+    const auth = await authorizeRevalidateRequest(request);
+    if (!auth.ok) {
+      reply.code(auth.status);
+      return { error: "unauthorized", message: auth.message };
+    }
+    try {
+      veilCache = null;
+      const fresh = await fetchLiveVeilCatalog(true);
+      reply.header("Cache-Control", "no-store");
+      return {
+        ok: true,
+        via: auth.via,
+        totalArticles: fresh.articles.length,
+        fetchedAt: new Date(fresh.fetchedAt).toISOString(),
+      };
+    } catch (err) {
+      reply.code(503);
+      return {
+        error: "veil_revalidate_failed",
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+}
