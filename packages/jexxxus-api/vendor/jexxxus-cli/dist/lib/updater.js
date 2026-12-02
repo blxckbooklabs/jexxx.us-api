@@ -10,7 +10,7 @@ const PACKAGE_ROOT = path.resolve(__dirname, "../..");
 const CACHE_DIR = path.join(os.homedir(), ".jexxxus");
 const CACHE_FILE = path.join(CACHE_DIR, "update-check.json");
 const REPO_SLUG = "blxckbooklabs/jexxx.us-cli";
-const GIT_INSTALL_SPEC = `git+https://github.com/${REPO_SLUG}.git`;
+const NPM_PACKAGE = "@jexxxus/cli";
 const CHECK_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FETCH_TIMEOUT_MS = 3_000;
 export function getCurrentVersion() {
@@ -25,6 +25,11 @@ export function getCurrentVersion() {
 }
 export function detectInstallMethod() {
     try {
+        if (PACKAGE_ROOT.includes("/opt/homebrew/") ||
+            PACKAGE_ROOT.includes("/usr/local/Cellar/") ||
+            PACKAGE_ROOT.includes("/home/linuxbrew/")) {
+            return "homebrew";
+        }
         if (fs.existsSync(path.join(PACKAGE_ROOT, ".git"))) {
             return "git-clone";
         }
@@ -79,8 +84,27 @@ export function clearUpdateCache() {
         // ignore
     }
 }
-async function fetchLatestVersionFromGitHub() {
-    // 1. Try GitHub latest release first
+async function fetchLatestVersionFromRegistry() {
+    // 1. Try npm registry first (fastest, no GitHub API rate limits)
+    try {
+        const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(NPM_PACKAGE)}/latest`, {
+            headers: { Accept: "application/json", "User-Agent": "jexxxus-cli-updater" },
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
+        if (res.ok) {
+            const data = (await res.json());
+            if (data.version) {
+                return {
+                    version: data.version.trim(),
+                    releaseUrl: `https://www.npmjs.com/package/${NPM_PACKAGE}`,
+                };
+            }
+        }
+    }
+    catch {
+        // fall through to GitHub
+    }
+    // 2. Try GitHub latest release
     try {
         const res = await fetch(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`, {
             headers: {
@@ -146,7 +170,7 @@ export async function checkForUpdate(options) {
             };
         }
     }
-    const remote = await fetchLatestVersionFromGitHub();
+    const remote = await fetchLatestVersionFromRegistry();
     const result = {
         currentVersion,
         latestVersion: remote?.version ?? null,
@@ -205,7 +229,15 @@ export async function runSelfUpdate(options) {
         return;
     }
     console.log(chalk.cyan("Updating JEXXXUS CLI..."));
-    if (info.installMethod === "git-clone") {
+    if (info.installMethod === "homebrew") {
+        const res = spawnSync("brew", ["upgrade", "blxckbooklabs/tap/jexxxus"], {
+            stdio: "inherit",
+        });
+        if (res.status !== 0) {
+            throw new Error("Homebrew update failed. Try manually: brew upgrade blxckbooklabs/tap/jexxxus");
+        }
+    }
+    else if (info.installMethod === "git-clone") {
         const steps = [
             ["git", ["pull", "--ff-only", "origin", "main"]],
             ["npm", ["install", "--no-audit", "--no-fund"]],
@@ -222,11 +254,11 @@ export async function runSelfUpdate(options) {
         }
     }
     else {
-        const res = spawnSync("npm", ["install", "-g", GIT_INSTALL_SPEC], {
+        const res = spawnSync("npm", ["install", "-g", `${NPM_PACKAGE}@latest`], {
             stdio: "inherit",
         });
         if (res.status !== 0) {
-            throw new Error(`Global update failed. Try manually: npm install -g ${GIT_INSTALL_SPEC}`);
+            throw new Error(`Global update failed. Try manually: npm install -g ${NPM_PACKAGE}@latest`);
         }
     }
     clearUpdateCache();

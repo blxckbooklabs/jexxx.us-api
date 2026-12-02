@@ -1,4 +1,4 @@
-export type InstallMethod = "git-clone" | "npm-global";
+export type InstallMethod = "git-clone" | "homebrew" | "npm-global";
 export interface UpdateCheckResult {
     currentVersion: string;
     latestVersion: string | null;
