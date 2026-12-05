@@ -63,7 +63,7 @@
     "fix:lucide-icons": "node scripts/fix-lucide-icons.js"
   },
   "dependencies": {
-    "@clerk/clerk-react": "^4.32.5",
+    "@clerk/react": "^6.20.1",
     "@clerk/themes": "^1.7.20",
     "@heroicons/react": "^2.2.0",
     "@sentry/react": "^9.11.0",
