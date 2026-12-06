@@ -175,9 +175,20 @@ export async function updateContact(session, target, contactName, updates) {
         return { ok: false, message: `No ${target} contact matching "${contactName}" found.` };
     }
     const row = match;
+    const updatePayload = target === "nxt"
+        ? Object.fromEntries(Object.entries(fields).map(([k, v]) => {
+            if (k === "photo")
+                return ["avatar_url", v];
+            if (k === "notes")
+                return ["personal_notes", v];
+            if (k === "tags")
+                return ["interests_and_kinks", v];
+            return [k, v];
+        }))
+        : fields;
     const { error: updateError } = await vault.client
         .from(table)
-        .update(fields)
+        .update(updatePayload)
         .eq("id", row.id)
         .eq("user_id", vault.effectiveUserId);
     if (updateError) {
@@ -187,6 +198,146 @@ export async function updateContact(session, target, contactName, updates) {
     return {
         ok: true,
         message: `Updated ${target} contact "${row.name}" (${changedKeys}).`,
+    };
+}
+/**
+ * Append or replace Markdown context in a contact's BLXCKBOOK Context Vault
+ * (`api.contacts.notes`, which auto-syncs to NXT `public.vessels.personal_notes`
+ * via the shared Postgres trigger). Works for both on-platform Clerk contacts
+ * and off-platform contacts.
+ */
+export async function updateContactContext(session, contactName, markdown, options) {
+    const cleanMarkdown = markdown.trim();
+    if (!cleanMarkdown) {
+        return { ok: false, message: "Context markdown cannot be empty." };
+    }
+    let vault;
+    try {
+        vault = resolveVaultClient(session, "blxckbook");
+    }
+    catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
+    const { data: rows, error: findError } = await vault.client
+        .from("contacts")
+        .select("id, name, notes, linked_ecosystem_id")
+        .eq("user_id", vault.effectiveUserId);
+    if (findError) {
+        return { ok: false, message: `Lookup failed: ${findError.message}` };
+    }
+    const match = fuzzyMatchContact((rows ?? []), contactName);
+    if (!match) {
+        return {
+            ok: false,
+            message: `No contact matching "${contactName}" found in BLXCKBOOK. Use add_contact first if they are new.`,
+        };
+    }
+    const mode = options?.mode ?? "append";
+    const existing = (match.notes ?? "").trim();
+    let nextNotes;
+    if (mode === "replace") {
+        nextNotes = cleanMarkdown;
+    }
+    else {
+        const today = new Date().toISOString().slice(0, 10);
+        const heading = (options?.sectionHeading ?? "BLXCKCHAT Agent Notes").trim();
+        const taggedMarkdown = cleanMarkdown
+            .split("\n")
+            .map((line) => {
+            const t = line.trim();
+            if ((t.startsWith("- ") || t.startsWith("* ")) && !/^[-*]\s+\[AI\]/i.test(t)) {
+                return `- [AI] ${t.slice(2).trim()}`;
+            }
+            return line;
+        })
+            .join("\n");
+        const block = `## ${heading} (${today})\n${taggedMarkdown}`;
+        nextNotes = existing ? `${existing}\n\n${block}` : `# ${match.name} — Context Vault\n\n${block}`;
+    }
+    const { error: updateError } = await vault.client
+        .from("contacts")
+        .update({ notes: nextNotes })
+        .eq("id", match.id)
+        .eq("user_id", vault.effectiveUserId);
+    if (updateError) {
+        return { ok: false, message: `Failed to save contact context: ${updateError.message}` };
+    }
+    const contactUrl = `https://dxsh.blxckbook.jexxx.us/#connections/${match.id}`;
+    const kindLabel = match.linked_ecosystem_id ? "on-platform connection" : "off-platform contact";
+    return {
+        ok: true,
+        contactId: match.id,
+        contactName: match.name,
+        message: `${mode === "replace" ? "Replaced" : "Appended"} Markdown Context Vault for "${match.name}" ` +
+            `(${kindLabel}; synced to BLXCKBOOK, NXT, and simulated chat memory).\n` +
+            `Open dossier: ${contactUrl}`,
+    };
+}
+export async function uploadContactMarkdownFile(session, contactName, title, content, options) {
+    const cleanContent = content.trim();
+    if (!cleanContent) {
+        return { ok: false, message: "Markdown file content cannot be empty." };
+    }
+    let bbVault;
+    let nxtVault;
+    try {
+        bbVault = resolveVaultClient(session, "blxckbook");
+        nxtVault = resolveVaultClient(session, "nxt");
+    }
+    catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
+    const { data: rows, error: findError } = await bbVault.client
+        .from("contacts")
+        .select("id, name")
+        .eq("user_id", bbVault.effectiveUserId);
+    if (findError) {
+        return { ok: false, message: `Lookup failed: ${findError.message}` };
+    }
+    const match = fuzzyMatchContact((rows ?? []), contactName);
+    if (!match) {
+        return {
+            ok: false,
+            message: `No contact matching "${contactName}" found in BLXCKBOOK.`,
+        };
+    }
+    const cleanTitle = title.trim() || "BLXCKCHAT Markdown Note";
+    const slug = cleanTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "");
+    const filename = options?.filename?.trim() || `${slug || "note"}.md`;
+    const source = options?.source ??
+        (/granola/i.test(filename + cleanTitle + cleanContent.slice(0, 300))
+            ? "granola"
+            : "blxckchat");
+    const wordCount = cleanContent.split(/\s+/).filter(Boolean).length;
+    const { error: insertErr } = await nxtVault.client
+        .from("contact_markdown_files")
+        .insert({
+        user_id: nxtVault.effectiveUserId,
+        contact_id: match.id,
+        title: cleanTitle,
+        filename,
+        content: cleanContent.slice(0, 60000),
+        source,
+        is_pinned: Boolean(options?.isPinned),
+        word_count: wordCount,
+    });
+    if (insertErr) {
+        return {
+            ok: false,
+            message: `Failed to save Markdown file: ${insertErr.message}`,
+        };
+    }
+    return {
+        ok: true,
+        contactId: match.id,
+        contactName: match.name,
+        message: `Saved Markdown file "${cleanTitle}" (${wordCount} words${options?.isPinned ? ", pinned" : ""}) ` +
+            `to ${match.name}'s Vault.\n` +
+            `BLXCKBOOK: https://dxsh.blxckbook.jexxx.us/#connections/${match.id}\n` +
+            `NXT: https://dxsh.nxt.jexxx.us/contacts/${match.id}`,
     };
 }
 /**
@@ -250,7 +401,7 @@ async function findJournalEntry(vault, entryIdOrTitle) {
         rows.find((r) => normalizeName(r.title ?? "").includes(needle)) ??
         null);
 }
-/** Update an existing BLXCKBOOK journal entry's title/content/tags, matched by id or title. */
+/** Update an existing BLXCKBOOK journal entry's title/content/tags/contact links, matched by id or title. */
 export async function updateJournalEntry(session, entryIdOrTitle, updates) {
     const vault = resolveVaultClient(session, "blxckbook");
     const entry = await findJournalEntry(vault, entryIdOrTitle);
@@ -264,17 +415,153 @@ export async function updateJournalEntry(session, entryIdOrTitle, updates) {
         fields.content = updates.content;
     if (updates.tags !== undefined)
         fields.tags = updates.tags;
-    if (Object.keys(fields).length === 0) {
-        return { ok: false, message: "No updatable fields provided (title, content, tags)." };
+    if (Object.keys(fields).length === 0 && updates.linkedContactNames === undefined) {
+        return {
+            ok: false,
+            message: "No updatable fields provided (title, content, tags, linkedContactNames).",
+        };
     }
-    const { error } = await vault.client
-        .from("journal_entries")
-        .update(fields)
-        .eq("id", entry.id)
-        .eq("user_id", vault.effectiveUserId);
-    if (error)
-        return { ok: false, message: `Update failed: ${error.message}` };
+    if (Object.keys(fields).length > 0) {
+        const { error } = await vault.client
+            .from("journal_entries")
+            .update(fields)
+            .eq("id", entry.id)
+            .eq("user_id", vault.effectiveUserId);
+        if (error)
+            return { ok: false, message: `Update failed: ${error.message}` };
+    }
+    if (updates.linkedContactNames !== undefined) {
+        await vault.client
+            .from("journal_contact_links")
+            .delete()
+            .eq("journal_id", entry.id)
+            .eq("user_id", vault.effectiveUserId);
+        if (updates.linkedContactNames.length > 0) {
+            const { data: contacts } = await vault.client
+                .from("contacts")
+                .select("id, name")
+                .eq("user_id", vault.effectiveUserId);
+            const matchedIds = updates.linkedContactNames
+                .map((n) => fuzzyMatchContact((contacts ?? []), n)?.id)
+                .filter((id) => Boolean(id));
+            if (matchedIds.length > 0) {
+                await vault.client.from("journal_contact_links").insert(matchedIds.map((contact_id) => ({
+                    journal_id: entry.id,
+                    contact_id,
+                    user_id: vault.effectiveUserId,
+                })));
+            }
+        }
+    }
     return { ok: true, message: `Updated journal entry "${entry.title}".` };
+}
+/** Add a non-date BLXCKBOOK timeline event / milestone directly in api.timeline_events. */
+export async function addTimelineEvent(session, fields) {
+    const vault = resolveVaultClient(session, "blxckbook");
+    let contactId = null;
+    if (fields.contactName) {
+        const { data: contacts } = await vault.client
+            .from("contacts")
+            .select("id, name")
+            .eq("user_id", vault.effectiveUserId);
+        const matched = fuzzyMatchContact((contacts ?? []), fields.contactName);
+        if (matched)
+            contactId = matched.id;
+    }
+    const { data: inserted, error } = await vault.client
+        .from("timeline_events")
+        .insert({
+        user_id: vault.effectiveUserId,
+        title: fields.title,
+        kind: fields.kind ?? "milestone",
+        happens_at: fields.happensAt ?? new Date().toISOString(),
+        ...(contactId ? { contact_id: contactId } : {}),
+    })
+        .select("id")
+        .single();
+    if (error || !inserted) {
+        return {
+            ok: false,
+            message: `Failed to add timeline milestone: ${error?.message ?? "unknown error"}`,
+        };
+    }
+    return {
+        ok: true,
+        eventId: inserted.id,
+        message: `Added BLXCKBOOK timeline ${fields.kind ?? "milestone"} "${fields.title}" (id: ${inserted.id}).` +
+            `\n- Open in BLXCKBOOK Timeline: https://dxsh.blxckbook.jexxx.us/#timeline`,
+    };
+}
+/** Mark unread contact_notifications and system_notifications as read. */
+export async function markNotificationsRead(session, notificationIds) {
+    const vault = resolveVaultClient(session, "nxt");
+    if (notificationIds && notificationIds.length > 0) {
+        await vault.client
+            .from("contact_notifications")
+            .update({ read: true })
+            .eq("recipient_user_id", vault.effectiveUserId)
+            .in("id", notificationIds);
+        await vault.client
+            .from("system_notifications")
+            .update({ read: true })
+            .eq("user_id", vault.effectiveUserId)
+            .in("id", notificationIds);
+        return {
+            ok: true,
+            message: `Marked ${notificationIds.length} notification(s) as read.`,
+        };
+    }
+    await vault.client
+        .from("contact_notifications")
+        .update({ read: true })
+        .eq("recipient_user_id", vault.effectiveUserId)
+        .eq("read", false);
+    await vault.client
+        .from("system_notifications")
+        .update({ read: true })
+        .eq("user_id", vault.effectiveUserId)
+        .eq("read", false);
+    return { ok: true, message: "Marked all unread notifications as read." };
+}
+/** Query Relationship Points tiers & recent point_transactions ledger. */
+export async function getPointLedgerSummary(session, limit = 15) {
+    const vault = resolveVaultClient(session, "nxt");
+    const uid = vault.effectiveUserId;
+    const [tiersRes, txRes] = await Promise.all([
+        vault.client
+            .from("relationship_tiers")
+            .select("user_a_id, user_b_id, total_points, current_tier")
+            .or(`user_a_id.eq.${uid},user_b_id.eq.${uid}`)
+            .order("total_points", { ascending: false }),
+        vault.client
+            .from("point_transactions")
+            .select("action_type, points, created_at")
+            .or(`user_a_id.eq.${uid},user_b_id.eq.${uid}`)
+            .order("created_at", { ascending: false })
+            .limit(limit),
+    ]);
+    const tiers = (tiersRes.data ?? []);
+    const txs = (txRes.data ?? []);
+    const letters = ["J", "E", "X₁", "X₂", "X₃", "U", "S", "★"];
+    const totalPts = tiers.reduce((s, r) => s + (r.total_points ?? 0), 0);
+    const lines = [
+        `Relationship Points Summary: ${totalPts} total pts across ${tiers.length} linked connection(s).`,
+    ];
+    if (tiers.length > 0) {
+        lines.push("Tiers:");
+        for (const r of tiers.slice(0, 10)) {
+            const other = r.user_a_id === uid ? r.user_b_id : r.user_a_id;
+            const letter = letters[r.current_tier] ?? "J";
+            lines.push(`  • ${other}: Tier ${letter} (${r.total_points} pts)`);
+        }
+    }
+    if (txs.length > 0) {
+        lines.push("Recent Point Ledger:");
+        for (const tx of txs) {
+            lines.push(`  • +${tx.points} pts — ${tx.action_type} (${tx.created_at})`);
+        }
+    }
+    return { ok: true, message: lines.join("\n") };
 }
 /** Delete a BLXCKBOOK journal entry (and its contact links), matched by id or title. */
 export async function deleteJournalEntry(session, entryIdOrTitle) {
@@ -325,6 +612,23 @@ export async function deleteContact(session, target, contactName) {
         return { ok: false, message: `Delete failed: ${error.message}` };
     return { ok: true, message: `Deleted ${target} contact "${row.name}".` };
 }
+function formatIsoDateOnly(eventDate) {
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(eventDate.trim());
+    if (m && m[1])
+        return m[1];
+    const parsed = new Date(eventDate);
+    if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString().slice(0, 10);
+    }
+    return new Date().toISOString().slice(0, 10);
+}
+export function buildEventDashboardLinks(eventDate) {
+    const dateOnly = formatIsoDateOnly(eventDate);
+    return {
+        calendarUrl: `https://dxsh.nxt.jexxx.us/dates?layout=calendar&date=${dateOnly}`,
+        timelineUrl: "https://dxsh.blxckbook.jexxx.us/#timeline",
+    };
+}
 /**
  * Create an NXT contact_events row (a logged date/event), linked to a
  * vessel by name. Column names verified live against a real (throwaway
@@ -349,9 +653,8 @@ export async function addContactEvent(session, contactName, fields) {
         vessel_id: vessel.id,
         title: fields.title,
         event_date: fields.eventDate,
+        event_type: fields.eventType ?? "date",
     };
-    if (fields.eventType !== undefined)
-        row.event_type = fields.eventType;
     if (fields.location !== undefined)
         row.location = fields.location;
     if (fields.notes !== undefined)
@@ -364,10 +667,139 @@ export async function addContactEvent(session, contactName, fields) {
     if (error || !inserted) {
         return { ok: false, message: `Failed to add event: ${error?.message ?? "unknown error"}` };
     }
+    const links = buildEventDashboardLinks(fields.eventDate);
+    let inviteNote = "";
+    if (fields.sendInvite && vessel.linked_ecosystem_id) {
+        const { error: inviteErr } = await vault.client.from("event_invites").insert({
+            organizer_user_id: vault.effectiveUserId,
+            invitee_user_id: vessel.linked_ecosystem_id,
+            organizer_name: "Someone on JEXXXUS",
+            organizer_avatar_url: null,
+            title: fields.title,
+            event_date: fields.eventDate,
+            event_type: fields.eventType ?? "date",
+            location: fields.location ?? null,
+            notes: fields.notes ?? null,
+        });
+        inviteNote = inviteErr
+            ? `\nNote: Could not send mutual invite (${inviteErr.message}).`
+            : `\nMutual date invitation sent to ${vessel.name} (+5 Relationship Points).`;
+    }
+    else if (fields.sendInvite && !vessel.linked_ecosystem_id) {
+        inviteNote = `\nNote: ${vessel.name} is not linked to a JEXXXUS member account yet, so the date was logged privately on your calendar.`;
+    }
     return {
         ok: true,
-        message: `Added event "${fields.title}" for "${contactName}".`,
+        message: `Added event "${fields.title}" with ${vessel.name} on ${formatIsoDateOnly(fields.eventDate)} (id: ${inserted.id}).` +
+            inviteNote +
+            `\n- Open in NXT Calendar: ${links.calendarUrl}` +
+            `\n- Open in BLXCKBOOK Timeline: ${links.timelineUrl}`,
         eventId: inserted.id,
+    };
+}
+/**
+ * Send a mutual date invite to a Clerk-linked contact AND log the organizer's
+ * own contact_events row so both parties see the shared experience.
+ */
+export async function sendDateInvite(session, contactName, fields) {
+    return addContactEvent(session, contactName, { ...fields, sendInvite: true });
+}
+/**
+ * Accept or decline a pending mutual date invite (public.event_invites).
+ * On accept: finds/creates linked vessel, logs contact_events (which mirrors to
+ * api.timeline_events), marks invite accepted (+10 pts), and restores any
+ * archived relationship tier.
+ */
+export async function respondToDateInvite(session, inviteId, accept) {
+    const vault = resolveVaultClient(session, "nxt");
+    const { data: invite, error: fetchErr } = await vault.client
+        .from("event_invites")
+        .select("*")
+        .eq("id", inviteId)
+        .eq("invitee_user_id", vault.effectiveUserId)
+        .maybeSingle();
+    if (fetchErr || !invite) {
+        return {
+            ok: false,
+            message: `No pending date invite matching "${inviteId}" found for your account.`,
+        };
+    }
+    if (!accept) {
+        const { error } = await vault.client
+            .from("event_invites")
+            .update({ status: "declined", updated_at: new Date().toISOString() })
+            .eq("id", inviteId);
+        if (error) {
+            return { ok: false, message: `Failed to decline invite: ${error.message}` };
+        }
+        return {
+            ok: true,
+            message: `Declined date invitation "${invite.title}" from ${invite.organizer_name}.`,
+        };
+    }
+    const { data: existing } = await vault.client
+        .from("vessels")
+        .select("id")
+        .eq("user_id", vault.effectiveUserId)
+        .eq("linked_ecosystem_id", invite.organizer_user_id)
+        .maybeSingle();
+    let vesselId = existing?.id;
+    if (!vesselId) {
+        const { data: created, error: vesselErr } = await vault.client
+            .from("vessels")
+            .insert({
+            user_id: vault.effectiveUserId,
+            name: invite.organizer_name,
+            avatar_url: invite.organizer_avatar_url ?? null,
+            linked_ecosystem_id: invite.organizer_user_id,
+        })
+            .select("id")
+            .single();
+        if (vesselErr || !created) {
+            return {
+                ok: false,
+                message: `Failed to link organizer contact: ${vesselErr?.message ?? "unknown error"}`,
+            };
+        }
+        vesselId = created.id;
+        await vault.client.rpc("record_contact_added", {
+            p_contact_user_id: invite.organizer_user_id,
+        });
+    }
+    const { data: insertedEvent, error: eventErr } = await vault.client
+        .from("contact_events")
+        .insert({
+        user_id: vault.effectiveUserId,
+        vessel_id: vesselId,
+        event_date: invite.event_date,
+        event_type: invite.event_type ?? "date",
+        title: invite.title,
+        location: invite.location ?? null,
+        notes: invite.notes ?? null,
+    })
+        .select("id")
+        .single();
+    if (eventErr) {
+        return { ok: false, message: `Failed to log accepted date: ${eventErr.message}` };
+    }
+    const { error: statusErr } = await vault.client
+        .from("event_invites")
+        .update({ status: "accepted", updated_at: new Date().toISOString() })
+        .eq("id", inviteId);
+    if (statusErr) {
+        return { ok: false, message: `Failed to mark invite accepted: ${statusErr.message}` };
+    }
+    await vault.client.rpc("restore_relationship", {
+        p_contact_user_id: invite.organizer_user_id,
+    });
+    const links = buildEventDashboardLinks(String(invite.event_date));
+    const eventId = typeof insertedEvent?.id === "string" ? insertedEvent.id : undefined;
+    return {
+        ok: true,
+        ...(eventId ? { eventId } : {}),
+        message: `Accepted date invitation "${invite.title}" from ${invite.organizer_name} (+10 Relationship Points) and added to your calendar.` +
+            `\n- Open in NXT Calendar: ${links.calendarUrl}` +
+            `\n- Open in BLXCKBOOK Timeline: ${links.timelineUrl}`,
     };
 }
 /** Update an NXT contact_events row, matched by id. */

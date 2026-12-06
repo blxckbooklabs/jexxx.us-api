@@ -9,6 +9,7 @@ const __dirname = path.dirname(__filename);
 const PACKAGE_ROOT = path.resolve(__dirname, "../..");
 const CACHE_DIR = path.join(os.homedir(), ".jexxxus");
 const CACHE_FILE = path.join(CACHE_DIR, "update-check.json");
+const PENDING_UPDATE_FILE = path.join(CACHE_DIR, "pending-update.json");
 const REPO_SLUG = "blxckbooklabs/jexxx.us-cli";
 const NPM_PACKAGE = "@jexxxus/cli";
 const CHECK_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -84,27 +85,59 @@ export function clearUpdateCache() {
         // ignore
     }
 }
-async function fetchLatestVersionFromRegistry() {
-    // 1. Try npm registry first (fastest, no GitHub API rate limits)
+export function recordPendingUpdate(version) {
+    try {
+        fs.mkdirSync(CACHE_DIR, { recursive: true });
+        const record = { version: version.trim(), detectedAt: Date.now() };
+        fs.writeFileSync(PENDING_UPDATE_FILE, JSON.stringify(record, null, 2), "utf8");
+    }
+    catch {
+        // non-fatal
+    }
+}
+export function getPendingUpdate() {
+    try {
+        if (!fs.existsSync(PENDING_UPDATE_FILE))
+            return null;
+        const parsed = JSON.parse(fs.readFileSync(PENDING_UPDATE_FILE, "utf8"));
+        if (!parsed?.version)
+            return null;
+        return parsed;
+    }
+    catch {
+        return null;
+    }
+}
+export function clearPendingUpdate() {
+    try {
+        if (fs.existsSync(PENDING_UPDATE_FILE))
+            fs.unlinkSync(PENDING_UPDATE_FILE);
+    }
+    catch {
+        // ignore
+    }
+}
+async function fetchNpmLatest() {
     try {
         const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(NPM_PACKAGE)}/latest`, {
             headers: { Accept: "application/json", "User-Agent": "jexxxus-cli-updater" },
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
-        if (res.ok) {
-            const data = (await res.json());
-            if (data.version) {
-                return {
-                    version: data.version.trim(),
-                    releaseUrl: `https://www.npmjs.com/package/${NPM_PACKAGE}`,
-                };
-            }
-        }
+        if (!res.ok)
+            return null;
+        const data = (await res.json());
+        if (!data.version)
+            return null;
+        return {
+            version: data.version.trim(),
+            releaseUrl: `https://www.npmjs.com/package/${NPM_PACKAGE}`,
+        };
     }
     catch {
-        // fall through to GitHub
+        return null;
     }
-    // 2. Try GitHub latest release
+}
+async function fetchGithubLatest() {
     try {
         const res = await fetch(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`, {
             headers: {
@@ -113,39 +146,56 @@ async function fetchLatestVersionFromRegistry() {
             },
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
-        if (res.ok) {
-            const data = (await res.json());
-            if (data.tag_name) {
-                return {
-                    version: data.tag_name.replace(/^v/i, ""),
-                    releaseUrl: data.html_url || `https://github.com/${REPO_SLUG}/releases`,
-                };
-            }
-        }
+        if (!res.ok)
+            return null;
+        const data = (await res.json());
+        if (!data.tag_name)
+            return null;
+        return {
+            version: data.tag_name.replace(/^v/i, ""),
+            releaseUrl: data.html_url || `https://github.com/${REPO_SLUG}/releases`,
+        };
     }
     catch {
-        // fall through to package.json on main
+        return null;
     }
-    // 2. Fallback: raw package.json on main branch (picks up version bumps pushed to GitHub immediately)
+}
+async function fetchMainPackageJson() {
     try {
         const res = await fetch(`https://raw.githubusercontent.com/${REPO_SLUG}/main/package.json`, {
             headers: { "User-Agent": "jexxxus-cli-updater" },
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
-        if (res.ok) {
-            const pkg = (await res.json());
-            if (pkg.version) {
-                return {
-                    version: pkg.version.trim(),
-                    releaseUrl: `https://github.com/${REPO_SLUG}`,
-                };
-            }
-        }
+        if (!res.ok)
+            return null;
+        const pkg = (await res.json());
+        if (!pkg.version)
+            return null;
+        return {
+            version: pkg.version.trim(),
+            releaseUrl: `https://github.com/${REPO_SLUG}`,
+        };
     }
     catch {
-        // offline or rate-limited
+        return null;
     }
-    return null;
+}
+/**
+ * Pick the newest version across npm `latest`, GitHub Releases, and main
+ * package.json. npm's `latest` dist-tag can lag (or stick) while tagged
+ * GitHub releases and installable versioned packages are already out —
+ * end users must still see the real newest build.
+ */
+async function fetchLatestVersionFromRegistry() {
+    const candidates = (await Promise.all([fetchNpmLatest(), fetchGithubLatest(), fetchMainPackageJson()])).filter((c) => Boolean(c?.version));
+    if (candidates.length === 0)
+        return null;
+    let best = candidates[0];
+    for (const c of candidates.slice(1)) {
+        if (isNewerVersion(c.version, best.version))
+            best = c;
+    }
+    return best;
 }
 export async function checkForUpdate(options) {
     const currentVersion = getCurrentVersion();
@@ -230,11 +280,13 @@ export async function runSelfUpdate(options) {
     }
     console.log(chalk.cyan("Updating JEXXXUS CLI..."));
     if (info.installMethod === "homebrew") {
+        // Refresh tap metadata first so newly pushed Formula/jexxxus.rb versions are seen immediately
+        spawnSync("brew", ["update"], { stdio: "inherit" });
         const res = spawnSync("brew", ["upgrade", "blxckbooklabs/tap/jexxxus"], {
             stdio: "inherit",
         });
         if (res.status !== 0) {
-            throw new Error("Homebrew update failed. Try manually: brew upgrade blxckbooklabs/tap/jexxxus");
+            throw new Error("Homebrew update failed. Try manually: brew update && brew upgrade blxckbooklabs/tap/jexxxus");
         }
     }
     else if (info.installMethod === "git-clone") {
@@ -262,7 +314,57 @@ export async function runSelfUpdate(options) {
         }
     }
     clearUpdateCache();
+    clearPendingUpdate();
     const nextVersion = getCurrentVersion();
     console.log(chalk.green(`\n✓ JEXXXUS CLI updated cleanly (v${nextVersion}).`));
+}
+/**
+ * If a previous session detected a newer version, auto-update seamlessly on
+ * startup (opt-out: JEXXXUS_NO_AUTO_UPDATE=1) and re-exec the new binary in-place.
+ */
+export async function maybeAutoUpdateOnStartup(argv) {
+    if (process.env.JEXXXUS_NO_AUTO_UPDATE === "1" ||
+        process.env.JEXXXUS_AUTO_UPDATED === "1" ||
+        !process.stdout.isTTY ||
+        !process.stdin.isTTY) {
+        return false;
+    }
+    const subArgs = argv.slice(2);
+    if (subArgs.some((a) => ["update", "--version", "-V", "--help", "-h"].includes(a))) {
+        return false;
+    }
+    const pending = getPendingUpdate();
+    const current = getCurrentVersion();
+    if (!pending || !isNewerVersion(pending.version, current)) {
+        if (pending)
+            clearPendingUpdate();
+        return false;
+    }
+    console.log(chalk.hex("#FF1A8C")(`✦ Auto-updating JEXXXUS | CLI v${current} → v${pending.version}...`));
+    try {
+        await runSelfUpdate({ force: true });
+        clearPendingUpdate();
+        const res = spawnSync("jexxxus", subArgs, {
+            stdio: "inherit",
+            env: { ...process.env, JEXXXUS_AUTO_UPDATED: "1" },
+        });
+        process.exit(res.status ?? 0);
+    }
+    catch (err) {
+        clearPendingUpdate();
+        console.error(chalk.yellow(`Auto-update skipped (${err instanceof Error ? err.message : String(err)}). Continuing with v${current}.`));
+        return false;
+    }
+}
+/** Run self-update and immediately relaunch jexxxus in-place (--resume). */
+export async function updateAndRestartInPlace(resume = true) {
+    await runSelfUpdate({ force: true });
+    clearPendingUpdate();
+    const relaunchArgs = resume ? ["--resume"] : [];
+    const res = spawnSync("jexxxus", relaunchArgs, {
+        stdio: "inherit",
+        env: { ...process.env, JEXXXUS_AUTO_UPDATED: "1" },
+    });
+    process.exit(res.status ?? 0);
 }
 //# sourceMappingURL=updater.js.map

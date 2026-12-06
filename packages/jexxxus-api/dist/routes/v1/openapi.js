@@ -121,6 +121,60 @@ export async function getOpenApiSpecPayload() {
                     responses: { "200": { description: "Bible catalog" } },
                 },
             },
+            "/api/v1/tv/videos": {
+                get: {
+                    summary: "Live JEXXXUS | TV video catalog with views, engagement & DevotionRank v2 scores",
+                    responses: { "200": { description: "Live TV video catalog" } },
+                },
+            },
+            "/api/v1/tv/catalog": {
+                get: {
+                    summary: "Live JEXXXUS | TV catalog stats, categories, and channels",
+                    responses: { "200": { description: "TV catalog summary" } },
+                },
+            },
+            "/api/v1/tv/trending": {
+                get: {
+                    summary: "Top trending JEXXXUS | TV videos ranked by DevotionRank v2",
+                    responses: { "200": { description: "Trending TV videos" } },
+                },
+            },
+            "/api/v1/tv/categories": {
+                get: {
+                    summary: "Distinct JEXXXUS | TV categories with live video counts",
+                    responses: { "200": { description: "TV categories" } },
+                },
+            },
+            "/api/v1/tv/revalidate": {
+                post: {
+                    summary: "Instant cache revalidation for live TV catalog (x-revalidate-secret or Super Admin JWT)",
+                    responses: { "200": { description: "Cache revalidated" } },
+                },
+            },
+            "/api/v1/veil/articles": {
+                get: {
+                    summary: "Live VEIL public article catalog (veil.jexxx.us)",
+                    responses: { "200": { description: "VEIL articles" } },
+                },
+            },
+            "/api/v1/veil/revalidate": {
+                post: {
+                    summary: "Instant cache revalidation for live VEIL catalog",
+                    responses: { "200": { description: "Cache revalidated" } },
+                },
+            },
+            "/api/v1/music/catalog": {
+                get: {
+                    summary: "Live JEXXXUS Music / Crucifly Records catalog (music.jexxx.us)",
+                    responses: { "200": { description: "Music catalog" } },
+                },
+            },
+            "/api/v1/music/revalidate": {
+                post: {
+                    summary: "Instant cache revalidation for live Music catalog",
+                    responses: { "200": { description: "Cache revalidated" } },
+                },
+            },
             "/api/v1/tts": {
                 post: {
                     summary: "Synthesize speech via public Edge TTS",

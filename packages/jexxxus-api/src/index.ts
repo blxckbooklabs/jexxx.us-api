@@ -53,6 +53,35 @@ const loadServer = async () => {
     bodyLimit: 1_048_576, // 1 MiB — agent payloads, not file uploads
   });
 
+  // Never leak host filesystem paths (e.g. /Users/…) to API clients.
+  const redactFsPaths = (text: string) =>
+    text
+      .replace(/\/Users\/[^:\s"']+/g, "[path]")
+      .replace(/\/home\/[^:\s"']+/g, "[path]")
+      .replace(/[A-Za-z]:\\[^\s"']+/g, "[path]");
+
+  server.setErrorHandler((error: any, _request: any, reply: any) => {
+    const statusCode =
+      typeof error?.statusCode === "number" && error.statusCode >= 400
+        ? error.statusCode
+        : 500;
+    const rawMessage =
+      typeof error?.message === "string" && error.message.trim()
+        ? error.message
+        : "Internal Server Error";
+    const message =
+      statusCode >= 500
+        ? redactFsPaths(rawMessage).slice(0, 280)
+        : rawMessage.slice(0, 280);
+    if (statusCode >= 500) {
+      server.log.error(error);
+    }
+    reply.status(statusCode).send({
+      error: statusCode >= 500 ? "internal_error" : "request_error",
+      message,
+    });
+  });
+
   await registerSecurityHeaders(server);
 
   await server.register(fastifyCors, {

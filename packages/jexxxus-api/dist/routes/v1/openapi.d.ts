@@ -197,6 +197,96 @@ export declare function getOpenApiSpecPayload(): Promise<{
                 };
             };
         };
+        "/api/v1/tv/videos": {
+            get: {
+                summary: string;
+                responses: {
+                    "200": {
+                        description: string;
+                    };
+                };
+            };
+        };
+        "/api/v1/tv/catalog": {
+            get: {
+                summary: string;
+                responses: {
+                    "200": {
+                        description: string;
+                    };
+                };
+            };
+        };
+        "/api/v1/tv/trending": {
+            get: {
+                summary: string;
+                responses: {
+                    "200": {
+                        description: string;
+                    };
+                };
+            };
+        };
+        "/api/v1/tv/categories": {
+            get: {
+                summary: string;
+                responses: {
+                    "200": {
+                        description: string;
+                    };
+                };
+            };
+        };
+        "/api/v1/tv/revalidate": {
+            post: {
+                summary: string;
+                responses: {
+                    "200": {
+                        description: string;
+                    };
+                };
+            };
+        };
+        "/api/v1/veil/articles": {
+            get: {
+                summary: string;
+                responses: {
+                    "200": {
+                        description: string;
+                    };
+                };
+            };
+        };
+        "/api/v1/veil/revalidate": {
+            post: {
+                summary: string;
+                responses: {
+                    "200": {
+                        description: string;
+                    };
+                };
+            };
+        };
+        "/api/v1/music/catalog": {
+            get: {
+                summary: string;
+                responses: {
+                    "200": {
+                        description: string;
+                    };
+                };
+            };
+        };
+        "/api/v1/music/revalidate": {
+            post: {
+                summary: string;
+                responses: {
+                    "200": {
+                        description: string;
+                    };
+                };
+            };
+        };
         "/api/v1/tts": {
             post: {
                 summary: string;

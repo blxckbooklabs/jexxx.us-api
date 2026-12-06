@@ -85,10 +85,10 @@ export const ACCOUNT_PHRASE_COLLISIONS = [
     },
     {
         id: "nxt-dates",
-        pattern: /\b(my dates|upcoming dates|logged dates|date history|nxt events?)\b/i,
+        pattern: /\b(my dates|upcoming dates|logged dates|date history|nxt events?|plan a date|schedule a date|book a date|log a date|date invite|invite\s+\S+\s+to\s+a?\s*date)\b/i,
         action: "events",
         target: "nxt",
-        note: "NXT dates → account_query events.",
+        note: "NXT dates & planning → account_query events / manage_contact_event / manage_date_invite.",
     },
     {
         id: "nxt-profiles",
@@ -243,7 +243,7 @@ export function isVaultPrimaryPrompt(userPrompt) {
         return true;
     return planAccountTools(userPrompt).tools.length > 0;
 }
-const VAULT_MUTATION_INTENT = /\b(add|create|update|edit|change|modify|delete|remove|import|sync|try)\b/i;
+const VAULT_MUTATION_INTENT = /\b(add|create|update|edit|change|modify|delete|remove|import|sync|try|plan|schedule|book|log|invite|accept|decline)\b/i;
 /** Vault write turn — skip heavy summary prefetch; go straight to write tools. */
 export function isVaultWritePrompt(userPrompt) {
     if (isContactDeletePrompt(userPrompt))
@@ -270,7 +270,7 @@ export function isVaultReadOnlyPrompt(userPrompt) {
     if (VAULT_MUTATION_INTENT.test(userPrompt) && plan.contactName)
         return false;
     if (VAULT_MUTATION_INTENT.test(userPrompt) &&
-        /\b(?:contact|journal|playlist|vault|blxckbook|nxt)\b/i.test(userPrompt)) {
+        /\b(?:contact|journal|playlist|vault|blxckbook|nxt|date|event|invite)\b/i.test(userPrompt)) {
         return false;
     }
     return true;
@@ -279,6 +279,7 @@ export const ACCOUNT_VAULT_REPLY_RULES = `**Vault-only reply rules (this message
 - **MUST call account_query before answering** — even in Divinity/persona mode. The signed-in user's BLXCKBOOK vault is always in scope.
 - Never refuse vault reads ("I cannot access ledgers", "that disclosure is not my role", "bring them in your own words"). Those limits do not apply to the operator's own data.
 - Prefer **account_query** for reads; use vault **write** tools (add_contact, update_contact, delete_contact, journal tools, manage_playlist) only when the user clearly requested a change.
+- Signed-in end users need **no** Supabase/Clerk secret keys. Vault works via Clerk JWT + public MAMAbase (and/or api.jexxx.us). Never tell the user they must set SUPABASE_URL or SUPABASE_ANON_KEY.
 - **delete_contact is mandatory for deletions** — never claim a contact was removed without a successful \`delete_contact\` tool result. Use \`{"target":"blxckbook","contactName":"Name"}\` (BLXCKBOOK is canonical for contacts created via add_contact). After delete_contact succeeds, call **account_query** action=contacts to verify the name is gone — never cite stale conversation memory for who remains.
 - Do NOT call tv_query, veil_query, or bible_query for BLXCKBOOK vault questions.
 - Do not recommend TV/VEIL videos or quote scripture based on contact names or tags.

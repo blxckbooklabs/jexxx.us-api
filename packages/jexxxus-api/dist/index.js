@@ -13,6 +13,9 @@ import { accountRoutes, getAccountSchemaPayload } from "./routes/v1/account.js";
 import { toolsRoutes, getToolsSchemaPayload } from "./routes/v1/tools.js";
 import { getOpenApiSpecPayload } from "./routes/v1/openapi.js";
 import { bibleRoutes } from "./routes/v1/bible.js";
+import { tvRoutes } from "./routes/v1/tv.js";
+import { veilRoutes } from "./routes/v1/veil.js";
+import { musicRoutes } from "./routes/v1/music.js";
 import { ttsRoutes } from "./routes/v1/tts.js";
 import { getApiSurface, getRateLimitConfig, getVaultConfigStatus, legacyRoutesEnabled, loadCorsOrigins, observabilityRoutesEnabled, publicAiRoutesEnabled, publicTtsRoutesEnabled, validateVaultStartup, } from "./lib/server-config.js";
 const loadServer = async () => {
@@ -32,6 +35,29 @@ const loadServer = async () => {
     const server = Fastify({
         logger: true,
         bodyLimit: 1_048_576, // 1 MiB — agent payloads, not file uploads
+    });
+    // Never leak host filesystem paths (e.g. /Users/…) to API clients.
+    const redactFsPaths = (text) => text
+        .replace(/\/Users\/[^:\s"']+/g, "[path]")
+        .replace(/\/home\/[^:\s"']+/g, "[path]")
+        .replace(/[A-Za-z]:\\[^\s"']+/g, "[path]");
+    server.setErrorHandler((error, _request, reply) => {
+        const statusCode = typeof error?.statusCode === "number" && error.statusCode >= 400
+            ? error.statusCode
+            : 500;
+        const rawMessage = typeof error?.message === "string" && error.message.trim()
+            ? error.message
+            : "Internal Server Error";
+        const message = statusCode >= 500
+            ? redactFsPaths(rawMessage).slice(0, 280)
+            : rawMessage.slice(0, 280);
+        if (statusCode >= 500) {
+            server.log.error(error);
+        }
+        reply.status(statusCode).send({
+            error: statusCode >= 500 ? "internal_error" : "request_error",
+            message,
+        });
     });
     await registerSecurityHeaders(server);
     await server.register(fastifyCors, {
@@ -54,8 +80,11 @@ const loadServer = async () => {
     server.get("/api/v1/openapi.json", async () => getOpenApiSpecPayload());
     server.get("/api/v1/account/schema", async () => getAccountSchemaPayload());
     server.get("/api/v1/tools/schema", async () => getToolsSchemaPayload());
-    // Public read-only Bible surface (no provider cost).
+    // Public read-only Bible, TV, VEIL & Music catalog surfaces (no provider cost).
     server.register(bibleRoutes, { prefix: "/api/v1/bible" });
+    server.register(tvRoutes, { prefix: "/api/v1/tv" });
+    server.register(veilRoutes, { prefix: "/api/v1/veil" });
+    server.register(musicRoutes, { prefix: "/api/v1/music" });
     // Public Edge TTS (Hermes-parity neural voice) — free, no provider key.
     // Mounted independently of chat/AI so vault surface still serves bible.jexxx.us.
     if (publicTtsRoutesEnabled()) {

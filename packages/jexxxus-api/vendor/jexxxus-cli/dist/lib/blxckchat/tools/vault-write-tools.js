@@ -8,7 +8,7 @@ import { executeToolViaApi, getJexxxusApiBaseUrl, syncBlxckbookExportViaApi, } f
 function shouldProxyWriteViaApi(session) {
     return Boolean(getJexxxusApiBaseUrl()) && (!session.blxckbook || session.mode === "api");
 }
-import { addContact, updateContact, deleteContact, addJournalEntry, updateJournalEntry, deleteJournalEntry, addContactEvent, updateContactEvent, deleteContactEvent, managePlaylist, syncBlxckbookExport, } from "../../account-data/mutations.js";
+import { addContact, updateContact, updateContactContext, uploadContactMarkdownFile, deleteContact, addJournalEntry, updateJournalEntry, deleteJournalEntry, addContactEvent, updateContactEvent, deleteContactEvent, sendDateInvite, respondToDateInvite, addTimelineEvent, managePlaylist, syncBlxckbookExport, } from "../../account-data/mutations.js";
 import { exportVaultToDisk } from "../../account-data/export-to-disk.js";
 import { CONTACT_UPDATABLE_FIELD_LIST, CONTACT_UPDATE_PROPERTIES, } from "./contact-update-schema.js";
 function resolveContactUpdates(args) {
@@ -155,6 +155,136 @@ export const updateContactTool = {
         return result.message;
     },
 };
+export const updateContactContextTool = {
+    name: "update_contact_context",
+    description: "Agentically update a contact's per-contact Markdown Context Vault in BLXCKBOOK (works for " +
+        "both on-platform Clerk connections and off-platform contacts; auto-syncs to NXT and powers " +
+        "off-platform simulated chats). Default mode is 'append', which adds a dated Markdown section " +
+        "without overwriting existing notes. Call this proactively whenever the user shares new facts, " +
+        "preferences, vibe, memories, or boundaries about a contact. Never stash raw phone/email here " +
+        "(use update_contact for phone/email). Requires /auth login.",
+    parameters: {
+        type: "object",
+        properties: {
+            contactName: {
+                type: "string",
+                description: "Contact name to fuzzy-match in BLXCKBOOK",
+            },
+            markdown: {
+                type: "string",
+                description: "Markdown bullets or notes to save into the contact's Context Vault",
+            },
+            mode: {
+                type: "string",
+                enum: ["append", "replace"],
+                description: "Whether to append a dated section (default: 'append') or replace the entire Markdown vault",
+            },
+            sectionHeading: {
+                type: "string",
+                description: "Optional Markdown section heading when appending (e.g. 'Preferences', 'Date Debrief', 'Boundaries')",
+            },
+        },
+        required: ["contactName", "markdown"],
+    },
+    requiresConfirmation: false,
+    async execute(args) {
+        const contactName = String(args.contactName ?? "").trim();
+        const markdown = String(args.markdown ?? "").trim();
+        const mode = args.mode === "replace" ? "replace" : "append";
+        const sectionHeading = typeof args.sectionHeading === "string" && args.sectionHeading.trim()
+            ? args.sectionHeading.trim()
+            : undefined;
+        if (!contactName)
+            return "Error: contactName is required.";
+        if (!markdown)
+            return "Error: markdown content is required.";
+        const resolved = await resolveAuthenticatedAccountSession();
+        if (!resolved.ok)
+            return `Error: ${resolved.message}`;
+        if (shouldProxyWriteViaApi(resolved.session)) {
+            return executeToolViaApi(resolved.session, "update_contact_context", { contactName, markdown, mode, sectionHeading }, true);
+        }
+        const contextOpts = { mode };
+        if (sectionHeading)
+            contextOpts.sectionHeading = sectionHeading;
+        const result = await updateContactContext(resolved.session, contactName, markdown, contextOpts);
+        return result.message;
+    },
+};
+export const uploadContactMarkdownTool = {
+    name: "upload_contact_markdown",
+    description: "Save an attached or pasted Markdown file (e.g. Granola meeting notes, call transcript, or dossier) " +
+        "into a contact's multi-file Markdown Context Vault (`public.contact_markdown_files`) in BLXCKBOOK " +
+        "and NXT. Optionally pin it to the top. Call update_contact_context too if you also want to distill " +
+        "key takeaways into the contact's top-level Master Context File. Requires /auth login.",
+    parameters: {
+        type: "object",
+        properties: {
+            contactName: {
+                type: "string",
+                description: "Contact name to fuzzy-match in BLXCKBOOK",
+            },
+            title: {
+                type: "string",
+                description: "Short human-readable title for the Markdown file (e.g. 'Granola Notes — Dec 2')",
+            },
+            content: {
+                type: "string",
+                description: "Full Markdown content of the file",
+            },
+            filename: {
+                type: "string",
+                description: "Optional filename ending in .md",
+            },
+            source: {
+                type: "string",
+                enum: ["upload", "granola", "call_transcript", "blxckchat", "manual"],
+                description: "Optional source label",
+            },
+            isPinned: {
+                type: "boolean",
+                description: "Pin this file to the top of the contact's vault files list",
+            },
+        },
+        required: ["contactName", "title", "content"],
+    },
+    requiresConfirmation: false,
+    async execute(args) {
+        const contactName = String(args.contactName ?? "").trim();
+        const title = String(args.title ?? "").trim();
+        const content = String(args.content ?? "").trim();
+        const filename = typeof args.filename === "string" && args.filename.trim()
+            ? args.filename.trim()
+            : undefined;
+        const source = args.source === "upload" ||
+            args.source === "granola" ||
+            args.source === "call_transcript" ||
+            args.source === "blxckchat" ||
+            args.source === "manual"
+            ? args.source
+            : undefined;
+        const isPinned = Boolean(args.isPinned);
+        if (!contactName)
+            return "Error: contactName is required.";
+        if (!title)
+            return "Error: title is required.";
+        if (!content)
+            return "Error: content is required.";
+        const resolved = await resolveAuthenticatedAccountSession();
+        if (!resolved.ok)
+            return `Error: ${resolved.message}`;
+        if (shouldProxyWriteViaApi(resolved.session)) {
+            return executeToolViaApi(resolved.session, "upload_contact_markdown", { contactName, title, content, filename, source, isPinned }, true);
+        }
+        const opts = { isPinned };
+        if (filename)
+            opts.filename = filename;
+        if (source)
+            opts.source = source;
+        const result = await uploadContactMarkdownFile(resolved.session, contactName, title, content, opts);
+        return result.message;
+    },
+};
 export const deleteContactTool = {
     name: "delete_contact",
     description: "Permanently delete one BLXCKBOOK contact or NXT vessel (fuzzy-matched by name). For contacts " +
@@ -241,6 +371,11 @@ export const updateJournalEntryTool = {
             title: { type: "string", description: "New title (omit to leave unchanged)" },
             content: { type: "string", description: "New content (omit to leave unchanged)" },
             tags: { type: "array", items: { type: "string" }, description: "New tags (omit to leave unchanged)" },
+            linkedContactNames: {
+                type: "array",
+                items: { type: "string" },
+                description: "Optional replacement list of linked contact names (fuzzy-matched)",
+            },
         },
         required: ["entryIdOrTitle"],
     },
@@ -262,7 +397,46 @@ export const updateJournalEntryTool = {
             updates.content = args.content;
         if (Array.isArray(args.tags))
             updates.tags = args.tags;
+        if (Array.isArray(args.linkedContactNames)) {
+            updates.linkedContactNames = args.linkedContactNames.filter((x) => typeof x === "string");
+        }
         const result = await updateJournalEntry(resolved.session, entryIdOrTitle, updates);
+        return result.message;
+    },
+};
+export const addTimelineEventTool = {
+    name: "add_timeline_event",
+    description: "Add a non-date BLXCKBOOK timeline event or milestone (api.timeline_events), optionally " +
+        "linked to a contact by name. Returns a clickable BLXCKBOOK Timeline link. Requires /auth login.",
+    parameters: {
+        type: "object",
+        properties: {
+            title: { type: "string", description: "Milestone or timeline event title" },
+            kind: { type: "string", description: "Event kind (default: milestone)" },
+            happensAt: { type: "string", description: "ISO timestamp (defaults to now)" },
+            contactName: { type: "string", description: "Optional contact name to link" },
+        },
+        required: ["title"],
+    },
+    requiresConfirmation: true,
+    async execute(args) {
+        const title = String(args.title ?? "").trim();
+        if (!title)
+            return "Error: title is required.";
+        const resolved = await resolveAuthenticatedAccountSession();
+        if (!resolved.ok)
+            return `Error: ${resolved.message}`;
+        if (shouldProxyWriteViaApi(resolved.session)) {
+            return executeToolViaApi(resolved.session, "add_timeline_event", args, true);
+        }
+        const fields = { title };
+        if (typeof args.kind === "string")
+            fields.kind = args.kind;
+        if (typeof args.happensAt === "string")
+            fields.happensAt = args.happensAt;
+        if (typeof args.contactName === "string")
+            fields.contactName = args.contactName;
+        const result = await addTimelineEvent(resolved.session, fields);
         return result.message;
     },
 };
@@ -295,8 +469,10 @@ export const deleteJournalEntryTool = {
 };
 export const manageContactEventTool = {
     name: "manage_contact_event",
-    description: "Create, update, or delete an NXT logged date/event (contact_events), linked to a vessel by " +
-        "name for create. Requires /auth login.",
+    description: "Create, update, or delete an NXT logged date/event (contact_events, which mirrors to " +
+        "BLXCKBOOK api.timeline_events), linked to a vessel by name for create. Optionally set " +
+        "sendInvite=true to also send a mutual date invitation if the contact is on JEXXXUS. " +
+        "Returns clickable NXT Calendar and BLXCKBOOK Timeline URLs. Requires /auth login.",
     parameters: {
         type: "object",
         properties: {
@@ -304,10 +480,14 @@ export const manageContactEventTool = {
             contactName: { type: "string", description: "Vessel name — required for action=create" },
             eventId: { type: "string", description: "Event id — required for action=update/delete" },
             title: { type: "string", description: "Event title" },
-            eventDate: { type: "string", description: "ISO date string" },
+            eventDate: { type: "string", description: "ISO date string (e.g. 2026-12-15T19:00:00Z)" },
             eventType: { type: "string", description: "Event category (default: date)" },
             location: { type: "string", description: "Event location" },
             notes: { type: "string", description: "Event notes" },
+            sendInvite: {
+                type: "boolean",
+                description: "When true on create, also send a mutual date invitation to a Clerk-linked JEXXXUS contact",
+            },
         },
         required: ["action"],
     },
@@ -338,6 +518,8 @@ export const manageContactEventTool = {
                 fields.location = args.location;
             if (typeof args.notes === "string")
                 fields.notes = args.notes;
+            if (typeof args.sendInvite === "boolean")
+                fields.sendInvite = args.sendInvite;
             const result = await addContactEvent(resolved.session, contactName, fields);
             return result.message;
         }
@@ -363,6 +545,59 @@ export const manageContactEventTool = {
         if (!eventId)
             return "Error: eventId is required for action=delete.";
         const result = await deleteContactEvent(resolved.session, eventId);
+        return result.message;
+    },
+};
+export const manageDateInviteTool = {
+    name: "manage_date_invite",
+    description: "Send a mutual date invitation to a linked JEXXXUS contact (creating the shared event on " +
+        "your calendar too and awarding +5 Relationship Points), or accept/decline a pending date " +
+        "invitation from list_notifications (+10 pts on accept). Returns clickable NXT Calendar and " +
+        "BLXCKBOOK Timeline URLs. Requires /auth login.",
+    parameters: {
+        type: "object",
+        properties: {
+            action: { type: "string", enum: ["send", "accept", "decline"] },
+            contactName: { type: "string", description: "Contact name — required for action=send" },
+            inviteId: { type: "string", description: "Pending invite ID — required for action=accept/decline" },
+            title: { type: "string", description: "Date title — required for action=send" },
+            eventDate: { type: "string", description: "ISO date string — required for action=send" },
+            location: { type: "string", description: "Date location (optional)" },
+            notes: { type: "string", description: "Date notes (optional)" },
+        },
+        required: ["action"],
+    },
+    requiresConfirmation: true,
+    async execute(args) {
+        const action = String(args.action ?? "");
+        if (!["send", "accept", "decline"].includes(action)) {
+            return "Error: action must be one of send, accept, decline.";
+        }
+        const resolved = await resolveAuthenticatedAccountSession();
+        if (!resolved.ok)
+            return `Error: ${resolved.message}`;
+        if (shouldProxyWriteViaApi(resolved.session)) {
+            return executeToolViaApi(resolved.session, "manage_date_invite", args, true);
+        }
+        if (action === "send") {
+            const contactName = String(args.contactName ?? "").trim();
+            const title = typeof args.title === "string" ? args.title.trim() : "";
+            const eventDate = typeof args.eventDate === "string" ? args.eventDate.trim() : "";
+            if (!contactName || !title || !eventDate) {
+                return "Error: contactName, title, and eventDate are required for action=send.";
+            }
+            const fields = { title, eventDate };
+            if (typeof args.location === "string")
+                fields.location = args.location;
+            if (typeof args.notes === "string")
+                fields.notes = args.notes;
+            const result = await sendDateInvite(resolved.session, contactName, fields);
+            return result.message;
+        }
+        const inviteId = String(args.inviteId ?? "").trim();
+        if (!inviteId)
+            return `Error: inviteId is required for action=${action}.`;
+        const result = await respondToDateInvite(resolved.session, inviteId, action === "accept");
         return result.message;
     },
 };

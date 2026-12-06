@@ -4,12 +4,16 @@ const ACTIONS = [
     "summary",
     "contacts",
     "contact",
+    "transcripts",
     "journal",
     "timeline",
     "events",
     "profiles",
     "playlists",
     "playlist",
+    "self_card",
+    "shared_card",
+    "vault",
     "export_preview",
 ];
 function resolveAction(raw) {
@@ -28,13 +32,17 @@ export const accountQueryTool = {
         "JEXXXUS super-admins may pass asUserId to read another Clerk user's rows (requires SUPABASE_KEY). " +
         "action=summary — counts and recent contacts. " +
         "action=contacts — list BLXCKBOOK connections (optional relationshipStatus filter). " +
-        "action=contact — one person by contactName (BLXCKBOOK or NXT via target). " +
+        "action=contact — one person by contactName (includes full Markdown Context Vault + recent call transcripts). " +
+        "action=transcripts — saved audio/video call transcripts & AI summaries (optional contactName). " +
         "action=journal — journal entries (optional contactName). " +
         "action=timeline — BLXCKBOOK activity trail (optional contactName). " +
         "action=profiles — NXT relationship profiles. " +
         "action=events — NXT logged dates/events (optional contactName). " +
         "action=playlists — JEXXXUS | TV custom playlists (private + public owned by user). " +
         "action=playlist — videos in one playlist (requires playlistName). " +
+        "action=self_card — the signed-in user's own Personal BLXCKBOOK Card (full owner view). " +
+        "action=shared_card — another linked member's Personal BLXCKBOOK Card (requires contactName; returns ONLY fields they explicitly granted to you). " +
+        "action=vault — list your Personal Vault photos & video reels with visibility status. " +
         "action=export_preview — full JSON export shape (same as dashboard downloads). " +
         "Never fabricate names or events — only report tool output.",
     parameters: {

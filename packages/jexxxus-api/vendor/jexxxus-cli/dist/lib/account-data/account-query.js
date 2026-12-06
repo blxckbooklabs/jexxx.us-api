@@ -145,6 +145,71 @@ export async function executeAccountQuery(session, args) {
             const summary = await fetchAccountSummary(session, asUserId);
             return JSON.stringify(summary, null, 2);
         }
+        case "self_card": {
+            const { data: card, error } = await nxtVault.client
+                .from("self_cards")
+                .select("*")
+                .eq("user_id", userId)
+                .maybeSingle();
+            if (error) {
+                return `Could not read your Self-Contact Card: ${error.message}`;
+            }
+            if (!card) {
+                return "You haven't created your Personal BLXCKBOOK Card yet. Open My Profile in BLXCKBOOK (https://dxsh.blxckbook.jexxx.us/#my-profile) or NXT (https://dxsh.nxt.jexxx.us/profile) to set it up.";
+            }
+            const { data: grantRows } = await nxtVault.client
+                .from("self_card_field_grants")
+                .select("recipient_user_id, field_key")
+                .eq("owner_user_id", userId)
+                .is("revoked_at", null);
+            return JSON.stringify({
+                self_card: card,
+                active_grants_count: grantRows?.length ?? 0,
+            }, null, 2);
+        }
+        case "shared_card": {
+            if (!contactName) {
+                return "Error: contactName is required for action=shared_card.";
+            }
+            const contacts = await fetchBlxckbookContacts(bbVault.client, userId, {
+                limit: 100,
+            });
+            const contact = fuzzyMatchContact(contacts, contactName);
+            if (!contact) {
+                return `No BLXCKBOOK contact matching "${contactName}".`;
+            }
+            if (!contact.linkedEcosystemId) {
+                return `${contact.name} is an off-platform contact (no JEXXXUS Self-Contact Card).`;
+            }
+            const { data: shared, error } = await nxtVault.client.rpc("get_shared_self_card", { p_owner_user_id: contact.linkedEcosystemId });
+            if (error) {
+                return `Could not load ${contact.name}'s shared card: ${error.message}`;
+            }
+            if (!shared) {
+                return `${contact.name} has not created a Personal BLXCKBOOK Card yet.`;
+            }
+            return JSON.stringify({
+                contact: contact.name,
+                privacy_note: "ONLY fields explicitly granted to you by this user are returned below. Never infer or reveal ungranted fields.",
+                shared_card: shared,
+            }, null, 2);
+        }
+        case "vault": {
+            const { data: assets, error } = await nxtVault.client
+                .from("vault_assets")
+                .select("id, kind, title, visibility, created_at")
+                .eq("user_id", userId)
+                .order("created_at", { ascending: false })
+                .limit(limit);
+            if (error) {
+                return `Could not read Personal Vault: ${error.message}`;
+            }
+            if (!assets || assets.length === 0) {
+                return "Your Personal Vault is empty. Upload photos or reels in BLXCKBOOK Vault (https://dxsh.blxckbook.jexxx.us/#vault).";
+            }
+            const lines = assets.map((a) => `• [${String(a.kind).toUpperCase()}] ${String(a.title || "Untitled")} · ${String(a.visibility)} (${String(a.created_at).slice(0, 10)})`);
+            return `Personal Vault (${assets.length} items):\n${lines.join("\n")}`;
+        }
         case "export_preview": {
             const payload = {
                 exported_at: new Date().toISOString(),
@@ -195,15 +260,111 @@ export async function executeAccountQuery(session, args) {
             if (!contact) {
                 return `No BLXCKBOOK contact matching "${contactName}".`;
             }
+            // Also include recent call transcripts & AI summaries from public.contact_call_transcripts
+            let callTranscriptSection = "";
+            try {
+                const { data: callRows } = await nxtVault.client
+                    .from("contact_call_transcripts")
+                    .select("call_type, started_at, duration_sec, word_count, ai_summary, transcript")
+                    .eq("user_id", userId)
+                    .eq("contact_id", contact.id)
+                    .order("started_at", { ascending: false })
+                    .limit(5);
+                if (callRows && callRows.length > 0) {
+                    const formattedCalls = callRows.map((c) => {
+                        const when = typeof c.started_at === "string" ? c.started_at.slice(0, 16).replace("T", " ") : "?";
+                        const type = c.call_type === "audio" ? "Audio" : "Video";
+                        const summary = typeof c.ai_summary === "string" && c.ai_summary.trim()
+                            ? `\n  AI Summary: ${c.ai_summary.trim().slice(0, 600)}`
+                            : `\n  Transcript excerpt: ${truncateNotes(String(c.transcript ?? ""), 350)}`;
+                        return `• ${when} (${type} call, ${c.word_count ?? 0} words)${summary}`;
+                    });
+                    callTranscriptSection = `\n\nRecent Call Transcripts (${callRows.length}):\n${formattedCalls.join("\n")}`;
+                }
+            }
+            catch {
+                /* table optional until migration applied */
+            }
+            // Also include uploaded & pinned Markdown files from public.contact_markdown_files
+            let markdownFilesSection = "";
+            try {
+                const { data: mdRows } = await nxtVault.client
+                    .from("contact_markdown_files")
+                    .select("title, filename, source, is_pinned, word_count, content")
+                    .eq("user_id", userId)
+                    .eq("contact_id", contact.id)
+                    .order("is_pinned", { ascending: false })
+                    .order("updated_at", { ascending: false })
+                    .limit(10);
+                if (mdRows && mdRows.length > 0) {
+                    const formattedFiles = mdRows.map((f) => {
+                        const pin = f.is_pinned ? "[PINNED] " : "";
+                        const excerpt = truncateNotes(String(f.content ?? ""), 700);
+                        return `• ${pin}${String(f.title ?? f.filename ?? "Untitled")} (${String(f.source ?? "upload")}, ${f.word_count ?? 0} words)\n  ${excerpt}`;
+                    });
+                    markdownFilesSection = `\n\nUploaded Vault Markdown Files (${mdRows.length}):\n${formattedFiles.join("\n")}`;
+                }
+            }
+            catch {
+                /* table optional until migration applied */
+            }
+            const vaultMd = (contact.notes ?? "").trim();
+            const vaultText = vaultMd
+                ? vaultMd.length > 6000
+                    ? `${vaultMd.slice(0, 6000)}…`
+                    : vaultMd
+                : "(empty)";
             return [
                 `Contact: ${contact.name}`,
                 `Status: ${contact.relationshipStatus ?? "unset"}`,
                 `Phone: ${contact.phone ?? "(none)"}`,
                 `Email: ${contact.email ?? "(none)"}`,
                 `Tags: ${contact.tags.length ? contact.tags.join(", ") : "(none)"}`,
-                `Notes: ${truncateNotes(contact.notes) || "(empty)"}`,
                 `Last active: ${contact.lastActive}`,
+                `Open in BLXCKBOOK: https://dxsh.blxckbook.jexxx.us/#connections/${contact.id}`,
+                `Open in NXT: https://dxsh.nxt.jexxx.us/contacts/${contact.id}`,
+                `Master Context Vault:\n${vaultText}${markdownFilesSection}${callTranscriptSection}`,
             ].join("\n");
+        }
+        case "transcripts": {
+            let contactIdFilter = null;
+            if (contactName) {
+                const contacts = await fetchBlxckbookContacts(bbVault.client, userId, { limit: 100 });
+                const matched = fuzzyMatchContact(contacts, contactName);
+                if (!matched) {
+                    return `No BLXCKBOOK contact matching "${contactName}" for call transcript lookup.`;
+                }
+                contactIdFilter = matched.id;
+            }
+            let q = nxtVault.client
+                .from("contact_call_transcripts")
+                .select("*")
+                .eq("user_id", userId)
+                .order("started_at", { ascending: false })
+                .limit(Math.min(limit, 15));
+            if (contactIdFilter) {
+                q = q.eq("contact_id", contactIdFilter);
+            }
+            const { data: rows, error } = await q;
+            if (error) {
+                return `Could not load call transcripts: ${error.message}`;
+            }
+            if (!rows || rows.length === 0) {
+                return contactName
+                    ? `No saved call transcripts found for "${contactName}".`
+                    : "No saved call transcripts in your vault yet.";
+            }
+            const formatted = rows.map((r) => {
+                const when = typeof r.started_at === "string" ? r.started_at.slice(0, 16).replace("T", " ") : "?";
+                const who = typeof r.contact_name === "string" ? r.contact_name : "Contact";
+                const type = r.call_type === "audio" ? "Audio" : "Video";
+                const summary = typeof r.ai_summary === "string" && r.ai_summary.trim()
+                    ? `AI Summary:\n${r.ai_summary.trim()}`
+                    : "AI Summary: (not generated yet)";
+                const body = truncateNotes(String(r.transcript ?? ""), 1400);
+                return `### ${who} — ${type} Call (${when}, ${r.word_count ?? 0} words)\n${summary}\n\nTranscript:\n${body}`;
+            });
+            return `Call Transcripts (${rows.length}):\n\n${formatted.join("\n\n---\n\n")}`;
         }
         case "journal": {
             const entries = await fetchBlxckbookJournal(bbVault.client, userId, contactName, limit);
