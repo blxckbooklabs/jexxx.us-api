@@ -319,6 +319,9 @@ importers:
       chromadb:
         specifier: ^1.9.2
         version: 1.10.5(@google/generative-ai@0.21.0)(openai@4.104.0(ws@8.23.1)(zod@3.25.76))
+      csv-parse:
+        specifier: ^6.2.1
+        version: 6.2.1
       dotenv:
         specifier: ^16.6.1
         version: 16.6.1
@@ -3645,6 +3648,9 @@ packages:
 
   csstype@3.2.3:
     resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
+
+  csv-parse@6.2.1:
+    resolution: {integrity: sha512-LRLMV+UCyfMokp8Wb411duBf1gaBKJfOfBWU9eHMJ+b+cJYZsNu3AFmjJf3+yPGd59Exz1TsMjaSFyxnYB9+IQ==}
 
   cwebp-bin@8.0.0:
     resolution: {integrity: sha512-j2s6jA84aG20lB0i/FBwqZGc8nHx4VASUK8OTDxy3xoUHoX/+pP6T15/TnWwhMcD0pZ05y5GgRPkurufOC8tnQ==}
@@ -10934,6 +10940,8 @@ snapshots:
   csstype@3.1.1: {}
 
   csstype@3.2.3: {}
+
+  csv-parse@6.2.1: {}
 
   cwebp-bin@8.0.0:
     dependencies:

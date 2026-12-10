@@ -1,5 +1,4 @@
 import * as fs from 'fs';
-import { parse } from 'csv-parse';
 export function splitList(value) {
     return typeof value === 'string'
         ? value.split(',').map((tag) => tag.trim()).filter(Boolean)
@@ -31,6 +30,7 @@ export function rowsToContacts(rows, userId) {
     return { contacts, skippedInvalid };
 }
 export async function parseCsvFile(filePath) {
+    const { parse } = await import('csv-parse');
     const records = [];
     const parser = fs.createReadStream(filePath).pipe(parse({
         columns: true,
