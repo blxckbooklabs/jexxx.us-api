@@ -1,6 +1,6 @@
 import { createClerkClient } from "@clerk/backend";
 import { z } from "zod";
-import { addStoredKey, publicKeyView, readStoredKeys, removeStoredKey } from "../../lib/api-keys.js";
+import { addStoredKey, publicKeyView, readStoredKeys, removeStoredKey, renameStoredKey } from "../../lib/api-keys.js";
 import { loadAccountQueryModule, loadVaultSessionHelpers, } from "../../lib/account-session.js";
 import { requireAccountSession } from "../../lib/require-account-session.js";
 import { getVaultConfigStatus } from "../../lib/server-config.js";
@@ -56,6 +56,7 @@ export function getAccountSchemaPayload() {
             "GET /api/v1/account/summary": "Vault counts and recent activity snapshot (auth required)",
             "GET /api/v1/account/keys": "List API key prefixes for the signed-in user (auth required)",
             "POST /api/v1/account/keys": "Create an API key; the secret is returned once (auth required)",
+            "PATCH /api/v1/account/keys/:id": "Rename an API key (auth required)",
             "DELETE /api/v1/account/keys/:id": "Revoke an API key (auth required)",
             "GET /api/v1/account/export?target=all|blxckbook|nxt": "Full live JSON export (auth required)",
             "POST /api/v1/account/query": "Flexible account_query actions (auth required)",
@@ -245,6 +246,23 @@ export const accountRoutes = async (fastify) => {
             privateMetadata: { ...loaded.user.privateMetadata, apiKeys: added.keys },
         });
         return { key: added.created, secret: added.secret };
+    });
+    fastify.patch("/keys/:id", async (request, reply) => {
+        const session = await requireAccountSession(request, reply);
+        if (!session)
+            return;
+        const name = typeof request.body?.name === "string" ? request.body.name : "";
+        const loaded = await clerkUser(session.creds.userId);
+        if (!loaded)
+            return reply.status(503).send({ error: "misconfigured" });
+        const next = renameStoredKey(readStoredKeys(loaded.user.privateMetadata), request.params.id, name);
+        if (!next)
+            return reply.status(400).send({ error: "not_found", message: "Key not found or name is empty." });
+        await loaded.clerk.users.updateUserMetadata(session.creds.userId, {
+            privateMetadata: { ...loaded.user.privateMetadata, apiKeys: next },
+        });
+        const row = next.find((key) => key.id === request.params.id);
+        return { key: row ? publicKeyView(row) : null };
     });
     fastify.delete("/keys/:id", async (request, reply) => {
         const session = await requireAccountSession(request, reply);

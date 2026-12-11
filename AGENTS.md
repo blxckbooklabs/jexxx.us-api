@@ -41,7 +41,7 @@ Owned by JEXXXUS, LLC platform / infrastructure.
 | Auth | `packages/jexxxus-api/src/middleware/auth.ts` |
 | Config | `packages/jexxxus-api/src/lib/server-config.ts` |
 | Account | `packages/jexxxus-api/src/routes/v1/account.ts` |
-| API keys | `GET/POST /api/v1/account/keys`, `DELETE /api/v1/account/keys/:id` (hash in Clerk privateMetadata) |
+| API keys | `GET/POST /api/v1/account/keys`, `PATCH/DELETE /api/v1/account/keys/:id` (hash in Clerk privateMetadata; rename does not reveal the secret) |
 | Tools | `packages/jexxxus-api/src/routes/v1/tools.ts` |
 | Bible | `packages/jexxxus-api/src/routes/v1/bible.ts` |
 | Bible corpus client | `packages/jexxxus-api/src/lib/bible-corpus.ts` |

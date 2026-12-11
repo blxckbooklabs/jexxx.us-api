@@ -25,4 +25,5 @@ export declare function addStoredKey(keys: StoredApiKey[], name: string): {
 } | {
     error: string;
 };
+export declare function renameStoredKey(keys: StoredApiKey[], id: string, name: string): StoredApiKey[] | null;
 export declare function removeStoredKey(keys: StoredApiKey[], id: string): StoredApiKey[] | null;

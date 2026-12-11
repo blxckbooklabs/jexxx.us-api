@@ -34,6 +34,14 @@ export function addStoredKey(keys, name) {
     };
     return { keys: [...keys, row], secret: minted.secret, created: publicKeyView(row) };
 }
+export function renameStoredKey(keys, id, name) {
+    const trimmed = name.trim().slice(0, 64);
+    if (!trimmed)
+        return null;
+    if (!keys.some((key) => key.id === id))
+        return null;
+    return keys.map((key) => (key.id === id ? { ...key, name: trimmed } : key));
+}
 export function removeStoredKey(keys, id) {
     if (!keys.some((key) => key.id === id))
         return null;

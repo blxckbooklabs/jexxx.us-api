@@ -19,6 +19,7 @@ export declare function getAccountSchemaPayload(): {
         "GET /api/v1/account/summary": string;
         "GET /api/v1/account/keys": string;
         "POST /api/v1/account/keys": string;
+        "PATCH /api/v1/account/keys/:id": string;
         "DELETE /api/v1/account/keys/:id": string;
         "GET /api/v1/account/export?target=all|blxckbook|nxt": string;
         "POST /api/v1/account/query": string;

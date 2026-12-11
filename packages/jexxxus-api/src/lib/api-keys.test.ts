@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addStoredKey, hashApiKey, publicKeyView, readStoredKeys, removeStoredKey } from "./api-keys.js";
+import { addStoredKey, hashApiKey, publicKeyView, readStoredKeys, removeStoredKey, renameStoredKey } from "./api-keys.js";
 
 describe("api keys", () => {
   it("returns the secret once and stores only a hash", () => {
@@ -16,5 +16,14 @@ describe("api keys", () => {
     if ("error" in added) return;
     expect(removeStoredKey(added.keys, added.keys[0].id)).toEqual([]);
     expect(removeStoredKey(added.keys, "missing")).toBeNull();
+  });
+
+  it("renames a key without changing its hash", () => {
+    const added = addStoredKey([], "console");
+    if ("error" in added) return;
+    const renamed = renameStoredKey(added.keys, added.keys[0].id, " laptop ");
+    expect(renamed?.[0].name).toBe("laptop");
+    expect(renamed?.[0].hash).toBe(added.keys[0].hash);
+    expect(renameStoredKey(added.keys, added.keys[0].id, "   ")).toBeNull();
   });
 });

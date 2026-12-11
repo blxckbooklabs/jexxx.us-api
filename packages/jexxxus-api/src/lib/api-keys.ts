@@ -46,6 +46,13 @@ export function addStoredKey(keys: StoredApiKey[], name: string): { keys: Stored
   return { keys: [...keys, row], secret: minted.secret, created: publicKeyView(row) };
 }
 
+export function renameStoredKey(keys: StoredApiKey[], id: string, name: string): StoredApiKey[] | null {
+  const trimmed = name.trim().slice(0, 64);
+  if (!trimmed) return null;
+  if (!keys.some((key) => key.id === id)) return null;
+  return keys.map((key) => (key.id === id ? { ...key, name: trimmed } : key));
+}
+
 export function removeStoredKey(keys: StoredApiKey[], id: string): StoredApiKey[] | null {
   if (!keys.some((key) => key.id === id)) return null;
   return keys.filter((key) => key.id !== id);
