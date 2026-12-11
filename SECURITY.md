@@ -27,6 +27,9 @@ undisclosed security bugs.
 **Never** ship `SUPABASE_SERVICE_ROLE_KEY` to browsers or agent clients. It is server-only and
 optional (super-admin elevation only).
 
+API keys created at `POST /api/v1/account/keys` are stored as SHA-256 hashes in Clerk
+`privateMetadata`. The plaintext secret is returned once and is not logged.
+
 ### Server configuration tiers
 
 | Variable | Required | Purpose |

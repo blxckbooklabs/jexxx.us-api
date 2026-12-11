@@ -37,6 +37,7 @@ const REQUIRED_CORS_ORIGINS = [
     "https://bible.jexxx.us",
     "https://veil.jexxx.us",
     "https://api.jexxx.us",
+    "https://console.jexxx.us",
     "https://api-vm.jexxx.us",
 ];
 const DEFAULT_CORS_ORIGINS = [

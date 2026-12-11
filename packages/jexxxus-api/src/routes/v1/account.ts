@@ -1,5 +1,7 @@
+import { createClerkClient } from "@clerk/backend";
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { addStoredKey, publicKeyView, readStoredKeys, removeStoredKey } from "../../lib/api-keys.js";
 import {
   loadAccountQueryModule,
   loadVaultSessionHelpers,
@@ -61,6 +63,9 @@ export function getAccountSchemaPayload() {
       "GET /api/v1/tools/schema": "BLXCKCHAT tool catalog for Hermes (public, no auth)",
       "GET /api/v1/account/me": "Preflight — verify token + vault session (auth required)",
       "GET /api/v1/account/summary": "Vault counts and recent activity snapshot (auth required)",
+      "GET /api/v1/account/keys": "List API key prefixes for the signed-in user (auth required)",
+      "POST /api/v1/account/keys": "Create an API key; the secret is returned once (auth required)",
+      "DELETE /api/v1/account/keys/:id": "Revoke an API key (auth required)",
       "GET /api/v1/account/export?target=all|blxckbook|nxt": "Full live JSON export (auth required)",
       "POST /api/v1/account/query": "Flexible account_query actions (auth required)",
       "POST /api/v1/account/sync": "Sync local BLXCKBOOK export JSON (contacts + journal_entries) to user's RLS-scoped vault (auth required)",
@@ -265,5 +270,48 @@ export const accountRoutes: FastifyPluginAsync = async (fastify: FastifyInstance
       );
       return reply.status(500).send({ error: "sync_failed", message });
     }
+  });
+
+  async function clerkUser(userId: string) {
+    const secretKey = process.env.CLERK_SECRET_KEY?.trim();
+    if (!secretKey) return null;
+    const clerk = createClerkClient({ secretKey });
+    return { clerk, user: await clerk.users.getUser(userId) };
+  }
+
+  fastify.get("/keys", async (request: any, reply) => {
+    const session = await requireAccountSession(request, reply);
+    if (!session) return;
+    const loaded = await clerkUser(session.creds.userId);
+    if (!loaded) return reply.status(503).send({ error: "misconfigured" });
+    return { keys: readStoredKeys(loaded.user.privateMetadata).map(publicKeyView) };
+  });
+
+  fastify.post("/keys", async (request: any, reply) => {
+    const session = await requireAccountSession(request, reply);
+    if (!session) return;
+    const name = typeof request.body?.name === "string" ? request.body.name.trim() : "console";
+    const loaded = await clerkUser(session.creds.userId);
+    if (!loaded) return reply.status(503).send({ error: "misconfigured" });
+    const existing = readStoredKeys(loaded.user.privateMetadata);
+    const added = addStoredKey(existing, name);
+    if ("error" in added) return reply.status(409).send({ error: "limit", message: added.error });
+    await loaded.clerk.users.updateUserMetadata(session.creds.userId, {
+      privateMetadata: { ...loaded.user.privateMetadata, apiKeys: added.keys },
+    });
+    return { key: added.created, secret: added.secret };
+  });
+
+  fastify.delete("/keys/:id", async (request: any, reply) => {
+    const session = await requireAccountSession(request, reply);
+    if (!session) return;
+    const loaded = await clerkUser(session.creds.userId);
+    if (!loaded) return reply.status(503).send({ error: "misconfigured" });
+    const next = removeStoredKey(readStoredKeys(loaded.user.privateMetadata), request.params.id);
+    if (!next) return reply.status(404).send({ error: "not_found" });
+    await loaded.clerk.users.updateUserMetadata(session.creds.userId, {
+      privateMetadata: { ...loaded.user.privateMetadata, apiKeys: next },
+    });
+    return { ok: true };
   });
 };
