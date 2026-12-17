@@ -130,7 +130,7 @@ async function fetchNpmLatest() {
             return null;
         return {
             version: data.version.trim(),
-            releaseUrl: `https://www.npmjs.com/package/${NPM_PACKAGE}`,
+            releaseUrl: `https://npmjs.com/package/${NPM_PACKAGE}`,
         };
     }
     catch {

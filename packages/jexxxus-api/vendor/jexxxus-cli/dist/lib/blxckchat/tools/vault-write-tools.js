@@ -8,7 +8,7 @@ import { executeToolViaApi, getJexxxusApiBaseUrl, syncBlxckbookExportViaApi, } f
 function shouldProxyWriteViaApi(session) {
     return Boolean(getJexxxusApiBaseUrl()) && (!session.blxckbook || session.mode === "api");
 }
-import { addContact, updateContact, updateContactContext, uploadContactMarkdownFile, deleteContact, addJournalEntry, updateJournalEntry, deleteJournalEntry, addContactEvent, updateContactEvent, deleteContactEvent, sendDateInvite, respondToDateInvite, addTimelineEvent, managePlaylist, syncBlxckbookExport, } from "../../account-data/mutations.js";
+import { addContact, updateContact, updateContactContext, uploadContactMarkdownFile, deleteContact, addJournalEntry, updateJournalEntry, deleteJournalEntry, addContactEvent, updateContactEvent, deleteContactEvent, sendDateInvite, respondToDateInvite, addTimelineEvent, managePlaylist, syncBlxckbookExport, generateCallSummary, } from "../../account-data/mutations.js";
 import { exportVaultToDisk } from "../../account-data/export-to-disk.js";
 import { CONTACT_UPDATABLE_FIELD_LIST, CONTACT_UPDATE_PROPERTIES, } from "./contact-update-schema.js";
 function resolveContactUpdates(args) {
@@ -717,6 +717,57 @@ export const syncExportFileTool = {
         }
         const summary = await syncBlxckbookExport(resolved.session, blxckbook);
         return summary;
+    },
+};
+export const generateCallSummaryTool = {
+    name: "generate_call_summary",
+    description: "Generate and save AI summaries for pending BLXCKBOOK / NXT audio or video call transcripts " +
+        "in `public.contact_call_transcripts` (automatically synced across BLXCKBOOK, NXT, BLXCKCHAT, " +
+        "and connected third-party agents via JEXXXUS | API / MCP). By default summarizes pending " +
+        "(unsummarized) calls; filter by contactName or transcriptId, or pass regenerate: true to " +
+        "overwrite an existing summary.",
+    parameters: {
+        type: "object",
+        properties: {
+            contactName: {
+                type: "string",
+                description: "Optional contact name to filter transcripts (e.g. Justine)",
+            },
+            transcriptId: {
+                type: "string",
+                description: "Optional specific transcript UUID from account_query action=transcripts",
+            },
+            limit: {
+                type: "number",
+                description: "Max pending calls to summarize in one call (default 5, max 10)",
+            },
+            regenerate: {
+                type: "boolean",
+                description: "Set true to regenerate even if ai_summary already exists (default false)",
+            },
+        },
+    },
+    requiresConfirmation: false,
+    async execute(args) {
+        const resolved = await resolveAuthenticatedAccountSession();
+        if (!resolved.ok)
+            return `Error: ${resolved.message}`;
+        if (shouldProxyWriteViaApi(resolved.session)) {
+            return executeToolViaApi(resolved.session, "generate_call_summary", args);
+        }
+        const opts = {
+            regenerate: args.regenerate === true,
+        };
+        if (typeof args.contactName === "string" && args.contactName.trim()) {
+            opts.contactName = args.contactName.trim();
+        }
+        if (typeof args.transcriptId === "string" && args.transcriptId.trim()) {
+            opts.transcriptId = args.transcriptId.trim();
+        }
+        if (typeof args.limit === "number" && Number.isFinite(args.limit)) {
+            opts.limit = args.limit;
+        }
+        return generateCallSummary(resolved.session, opts);
     },
 };
 //# sourceMappingURL=vault-write-tools.js.map

@@ -15,4 +15,5 @@ export declare const manageDateInviteTool: BlxckchatTool;
 export declare const managePlaylistTool: BlxckchatTool;
 export declare const exportVaultTool: BlxckchatTool;
 export declare const syncExportFileTool: BlxckchatTool;
+export declare const generateCallSummaryTool: BlxckchatTool;
 //# sourceMappingURL=vault-write-tools.d.ts.map

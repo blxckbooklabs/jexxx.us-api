@@ -217,6 +217,18 @@ export declare function syncBlxckbookExport(session: AuthenticatedAccountSession
     contacts?: SyncableContact[];
     journal_entries?: SyncableJournalEntry[];
 }): Promise<string>;
+export interface GenerateCallSummaryOptions {
+    transcriptId?: string;
+    contactName?: string;
+    limit?: number;
+    regenerate?: boolean;
+}
+/**
+ * Generate and persist AI summaries for BLXCKBOOK / NXT call transcripts
+ * (`public.contact_call_transcripts.ai_summary`) via BLXCKCHAT's call-summary
+ * endpoint using the signed-in user's Clerk JWT.
+ */
+export declare function generateCallSummary(session: AuthenticatedAccountSession, options?: GenerateCallSummaryOptions): Promise<string>;
 export type { SupabaseClient };
 export type { ContactUpdatableField };
 //# sourceMappingURL=mutations.d.ts.map
