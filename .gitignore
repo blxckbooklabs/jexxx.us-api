@@ -32,3 +32,5 @@ credentials.json
 
 # Local media binaries (not part of the API package)
 bin/
+
+.deepsec/
