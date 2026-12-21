@@ -22,6 +22,12 @@ check_absent() {
 check_absent "packages/jexxxus-api/.env" ".env"
 check_absent ".env" "root .env"
 
+if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -vE '\.env\.example$' >/dev/null 2>&1; then
+  red "[FAIL] Tracked .env* file(s) in git:"
+  git ls-files | grep -E '(^|/)\.env($|\.)' | grep -vE '\.env\.example$' || true
+  FAIL=1
+fi
+
 if git ls-files | rg '^node_modules/' >/dev/null 2>&1; then
   count=$(git ls-files | rg '^node_modules/' | wc -l | tr -d ' ')
   red "[FAIL] node_modules is tracked ($count files)."
@@ -31,17 +37,25 @@ if git ls-files | rg '^node_modules/' >/dev/null 2>&1; then
 fi
 
 # Obvious secret patterns in tracked files (not node_modules)
-if git grep -l 'AIzaSy[A-Za-z0-9_-]\{20,\}' -- ':!node_modules' ':!*.md' ':!.env.example' ':!scripts/oss-preflight.sh' 2>/dev/null | head -1 | grep -q .; then
-  red "[FAIL] Possible Google API key in tracked source:"
-  git grep -l 'AIzaSy' -- ':!node_modules' ':!*.md' ':!.env.example' ':!scripts/oss-preflight.sh' 2>/dev/null || true
-  FAIL=1
-fi
+SCAN_EXCLUDES=(-- ':!node_modules' ':!*.md' ':!.env.example' ':!packages/jexxxus-api/.env.example' ':!scripts/oss-preflight.sh')
 
-if git grep -l 'sk_live_[A-Za-z0-9]' -- ':!node_modules' ':!*.md' ':!.env.example' 2>/dev/null | head -1 | grep -q .; then
-  red "[FAIL] Possible Clerk live secret in tracked source:"
-  git grep -l 'sk_live_' -- ':!node_modules' ':!*.md' ':!.env.example' 2>/dev/null || true
-  FAIL=1
-fi
+check_pattern() {
+  local pattern="$1"
+  local label="$2"
+  if git grep -E -l "$pattern" "${SCAN_EXCLUDES[@]}" 2>/dev/null | head -1 | grep -q .; then
+    red "[FAIL] Possible ${label} in tracked source:"
+    git grep -E -l "$pattern" "${SCAN_EXCLUDES[@]}" 2>/dev/null || true
+    FAIL=1
+  fi
+}
+
+check_pattern 'AIzaSy[A-Za-z0-9_-]{20,}' "Google API key"
+check_pattern 'sk_live_[A-Za-z0-9]+' "Clerk live secret"
+check_pattern 'sk-ant-[A-Za-z0-9_-]{20,}' "Anthropic API key"
+check_pattern '(ghp_|github_pat_)[A-Za-z0-9_]{20,}' "GitHub token"
+check_pattern '-----BEGIN [A-Z ]*PRIVATE KEY-----' "private key block"
+check_pattern 'postgres(ql)?://[^[:space:]:]+:[^[:space:]@]+@' "Postgres URL with credentials"
+check_pattern 'eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}' "JWT / Supabase key"
 
 for f in LICENSE SECURITY.md README.md packages/jexxxus-api/.env.example; do
   if [[ ! -f "$f" ]]; then

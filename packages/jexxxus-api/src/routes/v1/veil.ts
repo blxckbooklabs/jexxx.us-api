@@ -28,14 +28,15 @@ interface VeilCache {
 }
 
 let veilCache: VeilCache | null = null;
+let inflightVeilFetch: Promise<VeilCache> | null = null;
 
 function decodeXml(value: string): string {
   return value
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
 }
 
 function extractTag(block: string, tag: string): string | undefined {
@@ -94,20 +95,33 @@ async function fetchLiveVeilCatalog(force = false): Promise<VeilCache> {
   if (!force && veilCache && now - veilCache.fetchedAt < CACHE_TTL_MS) {
     return veilCache;
   }
-
-  const resp = await fetch(`${VEIL_BASE_URL}/feed.xml`, {
-    headers: { Accept: "application/rss+xml, application/xml, text/xml, */*" },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!resp.ok) {
-    if (veilCache) return veilCache;
-    throw new Error(`VEIL feed fetch failed (${resp.status})`);
+  if (!force && inflightVeilFetch) {
+    return inflightVeilFetch;
   }
 
-  const xml = await resp.text();
-  const articles = parseRss(xml);
-  veilCache = { fetchedAt: now, articles };
-  return veilCache;
+  const run = (async (): Promise<VeilCache> => {
+    const resp = await fetch(`${VEIL_BASE_URL}/feed.xml`, {
+      headers: { Accept: "application/rss+xml, application/xml, text/xml, */*" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!resp.ok) {
+      if (veilCache) return veilCache;
+      throw new Error(`VEIL feed fetch failed (${resp.status})`);
+    }
+
+    const xml = await resp.text();
+    const articles = parseRss(xml);
+    veilCache = { fetchedAt: Date.now(), articles };
+    return veilCache;
+  })();
+
+  if (!force) {
+    inflightVeilFetch = run.finally(() => {
+      inflightVeilFetch = null;
+    });
+    return inflightVeilFetch;
+  }
+  return run;
 }
 
 export async function veilRoutes(server: any) {
@@ -120,7 +134,7 @@ export async function veilRoutes(server: any) {
   server.get("/articles", async (request: any, reply: any) => {
     try {
       const query = (request.query ?? {}) as Record<string, string | undefined>;
-      const { articles, fetchedAt } = await fetchLiveVeilCatalog(query.refresh === "1");
+      const { articles, fetchedAt } = await fetchLiveVeilCatalog(false);
 
       let filtered = articles;
       if (query.category?.trim()) {
@@ -148,10 +162,11 @@ export async function veilRoutes(server: any) {
         articles: sliced,
       };
     } catch (err) {
+      request.log?.error?.({ err }, "veil.articles.error");
       reply.code(503);
       return {
         error: "veil_catalog_unavailable",
-        message: err instanceof Error ? err.message : String(err),
+        message: "VEIL catalog temporarily unavailable.",
       };
     }
   });
@@ -163,19 +178,20 @@ export async function veilRoutes(server: any) {
       const match = articles.find((a) => a.slug === slug) ?? null;
       if (!match) {
         reply.code(404);
-        return { error: "not_found", message: `VEIL article "${slug}" not found` };
+        return { error: "not_found", message: "VEIL article not found" };
       }
       return match;
     } catch (err) {
+      request.log?.error?.({ err }, "veil.article_detail.error");
       reply.code(503);
       return {
         error: "veil_catalog_unavailable",
-        message: err instanceof Error ? err.message : String(err),
+        message: "VEIL catalog temporarily unavailable.",
       };
     }
   });
 
-  server.get("/categories", async (_request: any, reply: any) => {
+  server.get("/categories", async (request: any, reply: any) => {
     try {
       const { articles, fetchedAt } = await fetchLiveVeilCatalog(false);
       const counts = new Map<string, number>();
@@ -190,10 +206,11 @@ export async function veilRoutes(server: any) {
           .map(([name, count]) => ({ name, count })),
       };
     } catch (err) {
+      request.log?.error?.({ err }, "veil.categories.error");
       reply.code(503);
       return {
         error: "veil_catalog_unavailable",
-        message: err instanceof Error ? err.message : String(err),
+        message: "VEIL catalog temporarily unavailable.",
       };
     }
   });
@@ -215,10 +232,11 @@ export async function veilRoutes(server: any) {
         fetchedAt: new Date(fresh.fetchedAt).toISOString(),
       };
     } catch (err) {
+      request.log?.error?.({ err }, "veil.revalidate.error");
       reply.code(503);
       return {
         error: "veil_revalidate_failed",
-        message: err instanceof Error ? err.message : String(err),
+        message: "VEIL catalog revalidation failed.",
       };
     }
   });

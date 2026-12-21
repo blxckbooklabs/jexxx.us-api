@@ -106,8 +106,9 @@ cd packages/jexxxus-api && npm run build && npm start
 
 | Variable | Value | Why |
 | -------- | ----- | --- |
-| `JEXXXUS_API_SURFACE` | `vault` | Account + tools only — minimal attack surface |
-| `JEXXXUS_ENABLE_PUBLIC_AI_ROUTES` | `false` | Avoid unauthenticated LLM/TTS cost abuse |
+| `JEXXXUS_API_SURFACE` | `vault` (default) | Account + tools + public catalogs only — fail-closed default |
+| `JEXXXUS_ENABLE_PUBLIC_AI_ROUTES` | `false` (default) | Avoid unauthenticated LLM cost abuse |
+| `CLERK_AUTHORIZED_PARTIES` | your frontend origins | Enforce JWT `azp` verification |
 | `JEXXXUS_CORS_ORIGINS` | your frontends | Restrict browser origins |
 
 ## Architecture

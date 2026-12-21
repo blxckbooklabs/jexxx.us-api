@@ -2,6 +2,8 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import {
   getApiSurface,
   getVaultConfigStatus,
+  legacyRoutesEnabled,
+  publicAiRoutesEnabled,
   validateVaultStartup,
 } from "./server-config.js";
 
@@ -16,9 +18,25 @@ describe("server-config", () => {
     process.env = env;
   });
 
-  it("defaults to full surface for backward compatibility", () => {
+  it("defaults to vault surface (fail-closed) when JEXXXUS_API_SURFACE is unset", () => {
     delete process.env.JEXXXUS_API_SURFACE;
+    expect(getApiSurface()).toBe("vault");
+    expect(publicAiRoutesEnabled()).toBe(false);
+    expect(legacyRoutesEnabled()).toBe(false);
+  });
+
+  it("supports explicit full surface with opt-in legacy and public AI routes", () => {
+    process.env.JEXXXUS_API_SURFACE = "full";
+    delete process.env.JEXXXUS_ENABLE_PUBLIC_AI_ROUTES;
+    delete process.env.JEXXXUS_ENABLE_LEGACY_ROUTES;
     expect(getApiSurface()).toBe("full");
+    expect(publicAiRoutesEnabled()).toBe(false);
+    expect(legacyRoutesEnabled()).toBe(false);
+
+    process.env.JEXXXUS_ENABLE_PUBLIC_AI_ROUTES = "true";
+    process.env.JEXXXUS_ENABLE_LEGACY_ROUTES = "true";
+    expect(publicAiRoutesEnabled()).toBe(true);
+    expect(legacyRoutesEnabled()).toBe(true);
   });
 
   it("supports vault-only surface for OSS self-hosting", () => {

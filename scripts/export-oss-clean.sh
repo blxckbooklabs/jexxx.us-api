@@ -13,8 +13,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 rsync -a --delete \
   --exclude '.git' \
   --exclude 'node_modules' \
-  --exclude '.env' \
-  --exclude 'packages/jexxxus-api/.env' \
+  --include '.env.example' \
+  --exclude '.env*' \
+  --exclude '*.pem' \
+  --exclude '*.key' \
+  --exclude 'credentials.json' \
+  --exclude 'service-account*.json' \
+  --exclude '.deepsec' \
   --exclude '.DS_Store' \
   --exclude 'coverage' \
   --exclude '.turbo' \

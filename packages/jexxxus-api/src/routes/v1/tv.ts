@@ -63,6 +63,7 @@ interface TvCatalogCache {
 }
 
 let catalogCache: TvCatalogCache | null = null;
+let inflightCatalogFetch: Promise<TvCatalogCache> | null = null;
 
 function slugify(text: string): string {
   return text
@@ -133,82 +134,95 @@ async function fetchLiveTvCatalog(force = false): Promise<TvCatalogCache> {
   if (!force && catalogCache && now - catalogCache.fetchedAt < CACHE_TTL_MS) {
     return catalogCache;
   }
-
-  const supabaseUrl = (
-    process.env.TV_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
-    DEFAULT_SUPABASE_URL
-  ).replace(/\/$/, "");
-  const supabaseKey =
-    process.env.TV_SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY ||
-    process.env.TV_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    "";
-
-  if (!supabaseKey) {
-    if (catalogCache) return catalogCache;
-    throw new Error("Supabase credentials unavailable for live TV catalog");
+  if (!force && inflightCatalogFetch) {
+    return inflightCatalogFetch;
   }
 
-  const selectFields = [
-    "id",
-    "slug",
-    "title",
-    "description",
-    "channel",
-    "duration",
-    "thumbnail",
-    "views",
-    "likes",
-    "saves",
-    "shares",
-    "tags",
-    "category",
-    "ranking_score",
-    "trending_score",
-    "created_at",
-  ].join(",");
+  const run = (async (): Promise<TvCatalogCache> => {
+    const supabaseUrl = (
+      process.env.TV_SUPABASE_URL ||
+      process.env.SUPABASE_URL ||
+      DEFAULT_SUPABASE_URL
+    ).replace(/\/$/, "");
+    const supabaseKey =
+      process.env.TV_SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_SERVICE_KEY ||
+      process.env.TV_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      "";
 
-  const endpoint = `${supabaseUrl}/rest/v1/videos?status=eq.approved&id=neq.promo_welcome&select=${selectFields}&order=ranking_score.desc.nullslast,created_at.desc&limit=2000`;
-
-  const resp = await fetch(endpoint, {
-    headers: {
-      apikey: supabaseKey,
-      Authorization: `Bearer ${supabaseKey}`,
-      "Accept-Profile": "api",
-    },
-  });
-
-  if (!resp.ok) {
-    // Fallback select without optional columns if schema varies
-    const fallbackSelect =
-      "id,slug,title,description,channel,duration,views,tags,category,ranking_score,trending_score,created_at";
-    const fallbackResp = await fetch(
-      `${supabaseUrl}/rest/v1/videos?status=eq.approved&id=neq.promo_welcome&select=${fallbackSelect}&order=ranking_score.desc.nullslast,created_at.desc&limit=2000`,
-      {
-        headers: {
-          apikey: supabaseKey,
-          Authorization: `Bearer ${supabaseKey}`,
-          "Accept-Profile": "api",
-        },
-      },
-    );
-    if (!fallbackResp.ok) {
+    if (!supabaseKey) {
       if (catalogCache) return catalogCache;
-      throw new Error(`Supabase api.videos query failed (${fallbackResp.status})`);
+      throw new Error("Supabase credentials unavailable for live TV catalog");
     }
-    const rawFallback = (await fallbackResp.json()) as RawSupabaseVideo[];
-    const videos = rawFallback.map(normalizeRow).filter((v): v is PublicTvVideo => v !== null);
-    catalogCache = { fetchedAt: now, videos };
-    return catalogCache;
-  }
 
-  const raw = (await resp.json()) as RawSupabaseVideo[];
-  const videos = raw.map(normalizeRow).filter((v): v is PublicTvVideo => v !== null);
-  catalogCache = { fetchedAt: now, videos };
-  return catalogCache;
+    const selectFields = [
+      "id",
+      "slug",
+      "title",
+      "description",
+      "channel",
+      "duration",
+      "thumbnail",
+      "views",
+      "likes",
+      "saves",
+      "shares",
+      "tags",
+      "category",
+      "ranking_score",
+      "trending_score",
+      "created_at",
+    ].join(",");
+
+    const endpoint = `${supabaseUrl}/rest/v1/videos?status=eq.approved&id=neq.promo_welcome&select=${selectFields}&order=ranking_score.desc.nullslast,created_at.desc&limit=2000`;
+
+    const resp = await fetch(endpoint, {
+      headers: {
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`,
+        "Accept-Profile": "api",
+      },
+    });
+
+    if (!resp.ok) {
+      // Fallback select without optional columns if schema varies
+      const fallbackSelect =
+        "id,slug,title,description,channel,duration,views,tags,category,ranking_score,trending_score,created_at";
+      const fallbackResp = await fetch(
+        `${supabaseUrl}/rest/v1/videos?status=eq.approved&id=neq.promo_welcome&select=${fallbackSelect}&order=ranking_score.desc.nullslast,created_at.desc&limit=2000`,
+        {
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`,
+            "Accept-Profile": "api",
+          },
+        },
+      );
+      if (!fallbackResp.ok) {
+        if (catalogCache) return catalogCache;
+        throw new Error(`Supabase api.videos query failed (${fallbackResp.status})`);
+      }
+      const rawFallback = (await fallbackResp.json()) as RawSupabaseVideo[];
+      const videos = rawFallback.map(normalizeRow).filter((v): v is PublicTvVideo => v !== null);
+      catalogCache = { fetchedAt: Date.now(), videos };
+      return catalogCache;
+    }
+
+    const raw = (await resp.json()) as RawSupabaseVideo[];
+    const videos = raw.map(normalizeRow).filter((v): v is PublicTvVideo => v !== null);
+    catalogCache = { fetchedAt: Date.now(), videos };
+    return catalogCache;
+  })();
+
+  if (!force) {
+    inflightCatalogFetch = run.finally(() => {
+      inflightCatalogFetch = null;
+    });
+    return inflightCatalogFetch;
+  }
+  return run;
 }
 
 function normalizeSearch(value: string): string {
@@ -247,8 +261,7 @@ export async function tvRoutes(server: any) {
   server.get("/videos", async (request: any, reply: any) => {
     try {
       const query = (request.query ?? {}) as Record<string, string | undefined>;
-      const force = query.refresh === "1";
-      const { videos, fetchedAt } = await fetchLiveTvCatalog(force);
+      const { videos, fetchedAt } = await fetchLiveTvCatalog(false);
 
       let filtered = videos;
       if (query.category?.trim()) {
@@ -290,10 +303,11 @@ export async function tvRoutes(server: any) {
         videos: sliced,
       };
     } catch (err) {
+      request.log?.error?.({ err }, "tv.videos.error");
       reply.code(503);
       return {
         error: "tv_catalog_unavailable",
-        message: err instanceof Error ? err.message : String(err),
+        message: "TV catalog temporarily unavailable.",
       };
     }
   });
@@ -303,8 +317,7 @@ export async function tvRoutes(server: any) {
    */
   server.get("/catalog", async (request: any, reply: any) => {
     try {
-      const query = (request.query ?? {}) as Record<string, string | undefined>;
-      const { videos, fetchedAt } = await fetchLiveTvCatalog(query.refresh === "1");
+      const { videos, fetchedAt } = await fetchLiveTvCatalog(false);
       const categoryCounts = new Map<string, number>();
       const channelCounts = new Map<string, number>();
       let totalViews = 0;
@@ -333,10 +346,11 @@ export async function tvRoutes(server: any) {
           .map(([name, count]) => ({ name, count })),
       };
     } catch (err) {
+      request.log?.error?.({ err }, "tv.catalog.error");
       reply.code(503);
       return {
         error: "tv_catalog_unavailable",
-        message: err instanceof Error ? err.message : String(err),
+        message: "TV catalog temporarily unavailable.",
       };
     }
   });
@@ -348,7 +362,7 @@ export async function tvRoutes(server: any) {
     try {
       const query = (request.query ?? {}) as Record<string, string | undefined>;
       const limit = Math.min(100, Math.max(1, Number(query.limit) || 18));
-      const { videos, fetchedAt } = await fetchLiveTvCatalog(query.refresh === "1");
+      const { videos, fetchedAt } = await fetchLiveTvCatalog(false);
       const ranked = [...videos]
         .sort(
           (a, b) =>
@@ -364,10 +378,11 @@ export async function tvRoutes(server: any) {
         videos: ranked,
       };
     } catch (err) {
+      request.log?.error?.({ err }, "tv.trending.error");
       reply.code(503);
       return {
         error: "tv_catalog_unavailable",
-        message: err instanceof Error ? err.message : String(err),
+        message: "TV catalog temporarily unavailable.",
       };
     }
   });
@@ -375,7 +390,7 @@ export async function tvRoutes(server: any) {
   /**
    * GET /api/v1/tv/categories — distinct sorted categories with counts
    */
-  server.get("/categories", async (_request: any, reply: any) => {
+  server.get("/categories", async (request: any, reply: any) => {
     try {
       const { videos, fetchedAt } = await fetchLiveTvCatalog(false);
       const counts = new Map<string, number>();
@@ -392,10 +407,11 @@ export async function tvRoutes(server: any) {
           .map(([name, count]) => ({ name, count })),
       };
     } catch (err) {
+      request.log?.error?.({ err }, "tv.categories.error");
       reply.code(503);
       return {
         error: "tv_catalog_unavailable",
-        message: err instanceof Error ? err.message : String(err),
+        message: "TV catalog temporarily unavailable.",
       };
     }
   });
@@ -412,14 +428,15 @@ export async function tvRoutes(server: any) {
         videos.find((v) => v.slug === targetSlug || v.id === rawSlug) ?? null;
       if (!match) {
         reply.code(404);
-        return { error: "not_found", message: `Video "${rawSlug}" not found` };
+        return { error: "not_found", message: "Video not found" };
       }
       return match;
     } catch (err) {
+      request.log?.error?.({ err }, "tv.video_detail.error");
       reply.code(503);
       return {
         error: "tv_catalog_unavailable",
-        message: err instanceof Error ? err.message : String(err),
+        message: "TV catalog temporarily unavailable.",
       };
     }
   });
@@ -444,10 +461,11 @@ export async function tvRoutes(server: any) {
         fetchedAt: new Date(fresh.fetchedAt).toISOString(),
       };
     } catch (err) {
+      request.log?.error?.({ err }, "tv.revalidate.error");
       reply.code(503);
       return {
         error: "tv_revalidate_failed",
-        message: err instanceof Error ? err.message : String(err),
+        message: "TV catalog revalidation failed.",
       };
     }
   });

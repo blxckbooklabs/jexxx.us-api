@@ -101,6 +101,7 @@ interface MusicCache {
 }
 
 let musicCache: MusicCache | null = null;
+let inflightMusicFetch: Promise<MusicCache> | null = null;
 
 function parseLlmsLinks(text: string): PublicMusicEntry[] {
   const discovered: PublicMusicEntry[] = [];
@@ -134,38 +135,51 @@ async function fetchLiveMusicCatalog(force = false): Promise<MusicCache> {
   if (!force && musicCache && now - musicCache.fetchedAt < CACHE_TTL_MS) {
     return musicCache;
   }
-
-  const byUrl = new Map<string, PublicMusicEntry>();
-  for (const entry of CANONICAL_MUSIC_ENTRIES) {
-    byUrl.set(entry.url.replace(/\/$/, ""), entry);
+  if (!force && inflightMusicFetch) {
+    return inflightMusicFetch;
   }
 
-  let llmsSnippet: string | undefined;
-  try {
-    const resp = await fetch(`${MUSIC_BASE_URL}/llms.txt`, {
-      headers: { Accept: "text/plain, */*" },
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (resp.ok) {
-      const text = await resp.text();
-      llmsSnippet = text.slice(0, 4000);
-      for (const parsed of parseLlmsLinks(text)) {
-        const key = parsed.url.replace(/\/$/, "");
-        if (!byUrl.has(key)) {
-          byUrl.set(key, parsed);
+  const run = (async (): Promise<MusicCache> => {
+    const byUrl = new Map<string, PublicMusicEntry>();
+    for (const entry of CANONICAL_MUSIC_ENTRIES) {
+      byUrl.set(entry.url.replace(/\/$/, ""), entry);
+    }
+
+    let llmsSnippet: string | undefined;
+    try {
+      const resp = await fetch(`${MUSIC_BASE_URL}/llms.txt`, {
+        headers: { Accept: "text/plain, */*" },
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (resp.ok) {
+        const text = await resp.text();
+        llmsSnippet = text.slice(0, 4000);
+        for (const parsed of parseLlmsLinks(text)) {
+          const key = parsed.url.replace(/\/$/, "");
+          if (!byUrl.has(key)) {
+            byUrl.set(key, parsed);
+          }
         }
       }
+    } catch {
+      // keep canonical entries
     }
-  } catch {
-    // keep canonical entries
-  }
 
-  musicCache = {
-    fetchedAt: now,
-    entries: [...byUrl.values()],
-    llmsSnippet,
-  };
-  return musicCache;
+    musicCache = {
+      fetchedAt: Date.now(),
+      entries: [...byUrl.values()],
+      llmsSnippet,
+    };
+    return musicCache;
+  })();
+
+  if (!force) {
+    inflightMusicFetch = run.finally(() => {
+      inflightMusicFetch = null;
+    });
+    return inflightMusicFetch;
+  }
+  return run;
 }
 
 export async function musicRoutes(server: any) {
@@ -178,7 +192,7 @@ export async function musicRoutes(server: any) {
   server.get("/catalog", async (request: any, reply: any) => {
     try {
       const query = (request.query ?? {}) as Record<string, string | undefined>;
-      const { entries, fetchedAt } = await fetchLiveMusicCatalog(query.refresh === "1");
+      const { entries, fetchedAt } = await fetchLiveMusicCatalog(false);
 
       let filtered = entries;
       if (query.category?.trim()) {
@@ -203,10 +217,11 @@ export async function musicRoutes(server: any) {
         entries: filtered,
       };
     } catch (err) {
+      request.log?.error?.({ err }, "music.catalog.error");
       reply.code(503);
       return {
         error: "music_catalog_unavailable",
-        message: err instanceof Error ? err.message : String(err),
+        message: "Music catalog temporarily unavailable.",
       };
     }
   });
@@ -228,10 +243,11 @@ export async function musicRoutes(server: any) {
         fetchedAt: new Date(fresh.fetchedAt).toISOString(),
       };
     } catch (err) {
+      request.log?.error?.({ err }, "music.revalidate.error");
       reply.code(503);
       return {
         error: "music_revalidate_failed",
-        message: err instanceof Error ? err.message : String(err),
+        message: "Music catalog revalidation failed.",
       };
     }
   });

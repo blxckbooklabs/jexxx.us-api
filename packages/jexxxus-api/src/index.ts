@@ -18,12 +18,14 @@ import { veilRoutes } from "./routes/v1/veil.js";
 import { musicRoutes } from "./routes/v1/music.js";
 import { ttsRoutes } from "./routes/v1/tts.js";
 import {
+  DEFAULT_PORT,
   getApiSurface,
   getRateLimitConfig,
   getVaultConfigStatus,
   legacyRoutesEnabled,
   loadCorsOrigins,
   observabilityRoutesEnabled,
+  parseAuthorizedParties,
   publicAiRoutesEnabled,
   publicTtsRoutesEnabled,
   validateVaultStartup,
@@ -45,6 +47,11 @@ const loadServer = async () => {
     console.warn(
       `[JEXXXUS | API] Vault config incomplete — missing: ${startup.missing.join(", ")}. ` +
         "Account routes will return 503 until configured.",
+    );
+  }
+  if (!parseAuthorizedParties()) {
+    console.warn(
+      "[JEXXXUS | API] Security warning: CLERK_AUTHORIZED_PARTIES is unset — Clerk JWT azp verification is disabled.",
     );
   }
 
@@ -102,7 +109,10 @@ const loadServer = async () => {
   server.get("/health", async () => ({
     status: "ok",
     surface,
-    vault: vaultStatus,
+    vault: {
+      clerk: vaultStatus.clerk,
+      supabaseAnon: vaultStatus.supabaseAnon,
+    },
   }));
 
   server.get("/api/v1/openapi.json", async () => getOpenApiSpecPayload());
@@ -166,7 +176,7 @@ const loadServer = async () => {
     }
   });
 
-  const port = Number.parseInt(process.env.PORT || "8080", 10);
+  const port = Number.parseInt(process.env.PORT || String(DEFAULT_PORT), 10);
   await server.listen({ port, host: "0.0.0.0" });
   console.log(
     `JEXXXUS | API listening on :${port} (surface=${surface}, vault=${startup.ok ? "ready" : "misconfigured"})`,

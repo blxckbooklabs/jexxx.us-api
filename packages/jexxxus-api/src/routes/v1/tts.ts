@@ -21,6 +21,17 @@ type FastifyInstance = any;
 const DEFAULT_VOICE = "en-US-AriaNeural";
 const MAX_TEXT = 5000; // matches Hermes edge-tts practical limit
 const BACKEND = "edge-tts";
+const MAX_SINGLE_CACHE_BYTES = 5 * 1024 * 1024; // 5 MiB per entry
+const MAX_CACHE_FILES = Math.max(
+  10,
+  Number.parseInt(process.env.JEXXXUS_TTS_CACHE_MAX_FILES ?? "500", 10) || 500,
+);
+const MAX_CACHE_BYTES = Math.max(
+  10 * 1024 * 1024,
+  Number.parseInt(process.env.JEXXXUS_TTS_CACHE_MAX_BYTES ?? String(100 * 1024 * 1024), 10) ||
+    100 * 1024 * 1024,
+);
+let writesSincePrune = 0;
 
 type VoiceConfig = {
   id: string;
@@ -105,11 +116,50 @@ async function readCache(key: string): Promise<Buffer | null> {
   }
 }
 
+async function pruneCacheDir(dir: string): Promise<void> {
+  try {
+    const names = await fs.readdir(dir);
+    const mp3Names = names.filter((n) => n.endsWith(".mp3"));
+    const stats = await Promise.all(
+      mp3Names.map(async (name) => {
+        const fullPath = path.join(dir, name);
+        try {
+          const st = await fs.stat(fullPath);
+          return { fullPath, size: st.size, mtimeMs: st.mtimeMs };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const entries = stats
+      .filter((e): e is { fullPath: string; size: number; mtimeMs: number } => e !== null)
+      .sort((a, b) => a.mtimeMs - b.mtimeMs); // oldest first
+
+    let totalBytes = entries.reduce((sum, e) => sum + e.size, 0);
+    let remaining = entries.length;
+
+    for (const entry of entries) {
+      if (remaining <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) break;
+      await fs.unlink(entry.fullPath).catch(() => {});
+      remaining -= 1;
+      totalBytes -= entry.size;
+    }
+  } catch (err) {
+    console.warn("[TTS] cache prune failed:", err instanceof Error ? err.message : err);
+  }
+}
+
 async function writeCache(key: string, buf: Buffer): Promise<void> {
+  if (buf.length > MAX_SINGLE_CACHE_BYTES) return;
   try {
     const dir = await ensureCacheDir();
     const file = path.join(dir, `${key}.mp3`);
     await fs.writeFile(file, buf);
+    writesSincePrune += 1;
+    if (writesSincePrune >= 20) {
+      writesSincePrune = 0;
+      await pruneCacheDir(dir);
+    }
   } catch (err) {
     console.warn("[TTS] cache write failed:", err instanceof Error ? err.message : err);
   }
@@ -168,7 +218,6 @@ export const ttsRoutes = async (fastify: FastifyInstance) => {
       backend: BACKEND,
       defaultVoice: DEFAULT_VOICE,
       maxText: MAX_TEXT,
-      cacheDir: cacheDir(),
       voices: VOICES.map((v) => ({ id: v.id, name: v.name, gender: v.gender })),
     };
   });
@@ -219,7 +268,6 @@ export const ttsRoutes = async (fastify: FastifyInstance) => {
 
       return reply.status(500).send({
         error: "Failed to generate audio",
-        message: error instanceof Error ? error.message : "Unknown error",
         backend: BACKEND,
       });
     }

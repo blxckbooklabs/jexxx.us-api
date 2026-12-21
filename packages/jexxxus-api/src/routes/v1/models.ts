@@ -1,6 +1,14 @@
 // Use any for request/response types to bypass TypeScript issues
 import { z } from 'zod';
-import { supabase } from '../../lib/supabase.js';
+import { publicSupabase } from '../../lib/supabase.js';
+
+const PUBLIC_MODEL_COLUMNS =
+    'id, of_username, display_name, fan_count, location, primary_image_url, status, social_links, luna_analysis';
+
+function sanitizePostgrestSearch(raw: string): string {
+    // Strip PostgREST filter syntax characters (commas, parens, colons, wildcards, quotes)
+    return raw.replace(/[,():*%\\"']/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+}
 
 type FastifyInstance = any;
 type FastifyRequest = any;
@@ -42,16 +50,23 @@ export const modelsRoutes = async (server: FastifyInstance) => {
                 const { page, limit, search, status, sort, order } = query;
                 const offset = (page - 1) * limit;
 
-                // Build query
-                let dbQuery = supabase
+                if (!publicSupabase) {
+                    return (reply as any).status(503).send({ error: 'Models catalog unavailable' });
+                }
+
+                // Build query using RLS-enforced anon client and explicit public columns
+                let dbQuery = publicSupabase
                     .from('models')
-                    .select('*', { count: 'exact' });
+                    .select(PUBLIC_MODEL_COLUMNS, { count: 'exact' });
 
                 // Apply filters
                 if (search) {
-                    dbQuery = dbQuery.or(
-                        `of_username.ilike.%${search}%,display_name.ilike.%${search}%,location.ilike.%${search}%`
-                    );
+                    const safeSearch = sanitizePostgrestSearch(search);
+                    if (safeSearch) {
+                        dbQuery = dbQuery.or(
+                            `of_username.ilike.%${safeSearch}%,display_name.ilike.%${safeSearch}%,location.ilike.%${safeSearch}%`
+                        );
+                    }
                 }
 
                 if (status) {
@@ -112,9 +127,13 @@ export const modelsRoutes = async (server: FastifyInstance) => {
             try {
                 const { id } = request.params;
 
-                const { data, error } = await supabase
+                if (!publicSupabase) {
+                    return (reply as any).status(503).send({ error: 'Models catalog unavailable' });
+                }
+
+                const { data, error } = await publicSupabase
                     .from('models')
-                    .select('*')
+                    .select(PUBLIC_MODEL_COLUMNS)
                     .eq('id', id)
                     .single();
 

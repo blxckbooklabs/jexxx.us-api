@@ -45,14 +45,14 @@ API keys created at `POST /api/v1/account/keys` are stored as SHA-256 hashes in 
 
 | `JEXXXUS_API_SURFACE` | Mounted routes |
 | --------------------- | -------------- |
-| `vault` (recommended for OSS) | `/health`, `/api/v1/account/*`, `/api/v1/tools/*`, `/api/v1/bible/*`, `/api/v1/tts/*` (Edge TTS; toggle `JEXXXUS_ENABLE_PUBLIC_TTS_ROUTES`) |
-| `full` (empire default) | Above + legacy chat/intake/users/AI routes |
+| `vault` (**default**, fail-closed) | `/health`, `/api/v1/account/*`, `/api/v1/tools/*`, `/api/v1/bible/*`, `/api/v1/tv/*`, `/api/v1/veil/*`, `/api/v1/music/*`, `/api/v1/tts/*` (Edge TTS; toggle `JEXXXUS_ENABLE_PUBLIC_TTS_ROUTES`) |
+| `full` (explicit opt-in) | Above + optional legacy/public AI routes (each requires explicit `JEXXXUS_ENABLE_LEGACY_ROUTES=true` / `JEXXXUS_ENABLE_PUBLIC_AI_ROUTES=true`) |
 
-Self-hosters should use **`JEXXXUS_API_SURFACE=vault`** unless they explicitly need legacy routes.
+The server defaults to **`JEXXXUS_API_SURFACE=vault`** when unset.
 
 ### Tool proxy hardening
 
-- **Blocked on API:** `run_shell`, local file tools, `run_doctor`, `send_notification`, `import_contacts`
+- **Blocked on API:** `run_shell`, local file tools (`read_local_file`, `write_local_file`, `edit_local_file`), `export_vault`, `sync_export_file`, `run_doctor`, `send_notification`, `import_contacts`
 - **Write tools** require `confirm: true` in `POST /api/v1/tools/execute`
 - Tool executions are audit-logged (`userId`, tool name) — not full args (PII)
 - Stricter rate limit on `/api/v1/tools/execute` (default 30/min per IP)
@@ -75,7 +75,7 @@ Never hardcode Clerk IDs in source. Configure via environment only.
 - [ ] Edge TTS is separate (`JEXXXUS_ENABLE_PUBLIC_TTS_ROUTES`, default on) — free Microsoft neural, no API key; rate-limit via `JEXXXUS_TTS_RATE_LIMIT_MAX`
 - [ ] Set `JEXXXUS_ENABLE_OBSERVABILITY=false` (default) or restrict to super-admins
 - [ ] Configure `JEXXXUS_CORS_ORIGINS` to your frontends only
-- [ ] Optional: `CLERK_AUTHORIZED_PARTIES` to restrict JWT `azp`
+- [ ] Configure `CLERK_AUTHORIZED_PARTIES` to restrict JWT `azp` (set `JEXXXUS_REQUIRE_AUTHORIZED_PARTIES=true` to fail closed if unset)
 - [ ] TLS terminate at reverse proxy (Caddy, Cloudflare Tunnel)
 - [ ] Verify: `curl /health` then `curl /api/v1/account/me -H "Authorization: Bearer $(jexxxus auth token -q)"`
 

@@ -3,6 +3,8 @@
  * Safe to import at startup — never logs secret values.
  */
 
+export const DEFAULT_PORT = 8787;
+
 export type ApiSurface = "vault" | "full";
 
 const TRUTHY = new Set(["1", "true", "yes", "on"]);
@@ -16,13 +18,12 @@ function envFlag(name: string, defaultValue: boolean): boolean {
   return defaultValue;
 }
 
-/** Which route bundles are mounted. `vault` = account + tools only (OSS default). */
+/** Which route bundles are mounted. Defaults to `vault` (fail-closed). */
 export function getApiSurface(): ApiSurface {
   const raw = process.env.JEXXXUS_API_SURFACE?.trim().toLowerCase();
   if (raw === "full" || raw === "all" || raw === "empire") return "full";
   if (raw === "vault" || raw === "account") return "vault";
-  // Backward compatible: existing empire deploys keep all routes unless opted in.
-  return "full";
+  return "vault";
 }
 
 export function isVaultOnlySurface(): boolean {
@@ -144,15 +145,15 @@ export function validateVaultStartup(): { ok: boolean; missing: string[] } {
   return { ok: missing.length === 0, missing };
 }
 
-/** Legacy empire routes (chat, intake, user profiles, obs). Off in vault surface. */
+/** Legacy empire routes (chat, intake, user profiles, obs). Off unless explicitly opted in on `full` surface. */
 export function legacyRoutesEnabled(): boolean {
-  return !isVaultOnlySurface() && envFlag("JEXXXUS_ENABLE_LEGACY_ROUTES", true);
+  return !isVaultOnlySurface() && envFlag("JEXXXUS_ENABLE_LEGACY_ROUTES", false);
 }
 
-/** Public AI routes can incur provider cost — disable on self-hosted OSS unless intended. */
+/** Public AI routes can incur provider cost — off unless explicitly opted in on `full` surface. */
 export function publicAiRoutesEnabled(): boolean {
   if (isVaultOnlySurface()) return false;
-  return envFlag("JEXXXUS_ENABLE_PUBLIC_AI_ROUTES", true);
+  return envFlag("JEXXXUS_ENABLE_PUBLIC_AI_ROUTES", false);
 }
 
 /**

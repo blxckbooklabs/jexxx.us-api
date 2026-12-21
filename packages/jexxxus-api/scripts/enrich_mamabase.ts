@@ -15,7 +15,8 @@ const chromaHost = process.env.CHROMADB_HOST || 'http://localhost:8000';
 const chroma = new ChromaClient({ path: chromaHost });
 
 const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseKey = process.env.SUPABASE_SERVICE_KEY; // Use Service Role for bulk writes
+const supabaseKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY; // Use Service Role for bulk writes
 
 if (!supabaseUrl || !supabaseKey) {
     console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');

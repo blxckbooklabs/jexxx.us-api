@@ -22,13 +22,12 @@ WORKDIR /usr/src/app
 # Production stage
 FROM base AS production
 ENV CI=true
-# Install ffmpeg for audio processing
-RUN apk add --no-cache ffmpeg
-COPY --from=build /usr/src/app /usr/src/app
+COPY --from=build --chown=node:node /usr/src/app /usr/src/app
 WORKDIR /usr/src/app
 # Prune dev dependencies (skip prepare scripts like husky)
-RUN pnpm prune --prod --ignore-scripts
+RUN pnpm prune --prod --ignore-scripts && chown -R node:node /usr/src/app
 ENV PORT=8080
 EXPOSE 8080
+USER node
 WORKDIR /usr/src/app/packages/jexxxus-api
 CMD [ "node", "dist/index.js" ]
