@@ -66,6 +66,9 @@ The server defaults to **`JEXXXUS_API_SURFACE=vault`** when unset.
 
 - **Blocked on API:** `run_shell`, local file tools (`read_local_file`, `write_local_file`, `edit_local_file`), `export_vault`, `sync_export_file`, `run_doctor`, `send_notification`, `import_contacts`
 - **Write tools** require `confirm: true` in `POST /api/v1/tools/execute`
+- **Write rate limiting is deny-by-default:** only tools on the explicit
+  `READ_ONLY_TOOLS` allowlist skip the per-user write rate limit — every other
+  tool (including any new registry entry) is treated as mutating
 - Tool executions are audit-logged (`userId`, tool name) — not full args (PII)
 - Stricter rate limit on `/api/v1/tools/execute` (default 30/min per IP)
 
