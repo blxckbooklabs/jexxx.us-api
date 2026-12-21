@@ -10,6 +10,8 @@ const BLOCKED_TOOLS = new Set([
     "run_doctor",
     "send_notification",
     "import_contacts",
+    "export_vault",
+    "sync_export_file",
 ]);
 const executeSchema = z.object({
     tool: z.string().min(1),
@@ -52,10 +54,25 @@ export async function getToolsSchemaPayload() {
 }
 const WRITE_WINDOW_MS = 60_000;
 const WRITE_MAX_PER_USER = 25;
+const WRITE_BUCKET_PRUNE_THRESHOLD = 500;
 const userWriteBuckets = new Map();
+function pruneStaleWriteBuckets(cutoff) {
+    for (const [key, timestamps] of userWriteBuckets) {
+        const active = timestamps.filter((ts) => ts > cutoff);
+        if (active.length === 0) {
+            userWriteBuckets.delete(key);
+        }
+        else if (active.length !== timestamps.length) {
+            userWriteBuckets.set(key, active);
+        }
+    }
+}
 function checkUserWriteRateLimit(userId) {
     const now = Date.now();
     const cutoff = now - WRITE_WINDOW_MS;
+    if (userWriteBuckets.size > WRITE_BUCKET_PRUNE_THRESHOLD) {
+        pruneStaleWriteBuckets(cutoff);
+    }
     const recent = (userWriteBuckets.get(userId) ?? []).filter((ts) => ts > cutoff);
     if (recent.length >= WRITE_MAX_PER_USER) {
         const oldest = recent[0] ?? now;

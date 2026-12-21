@@ -15,12 +15,28 @@ async function buildVideoTitleLookup() {
     }
     return map;
 }
+const TITLE_LOOKUP_TTL_MS = 10 * 60 * 1000;
 let cachedTitleLookup = null;
+let inFlightTitleLookup = null;
 function videoTitleLookup() {
-    if (!cachedTitleLookup) {
-        cachedTitleLookup = buildVideoTitleLookup();
+    const now = Date.now();
+    if (cachedTitleLookup && now - cachedTitleLookup.fetchedAt < TITLE_LOOKUP_TTL_MS) {
+        return Promise.resolve(cachedTitleLookup.map);
     }
-    return cachedTitleLookup;
+    if (!inFlightTitleLookup) {
+        inFlightTitleLookup = buildVideoTitleLookup()
+            .then((map) => {
+            // Never cache an empty/failed lookup so transient outages recover on next call.
+            if (map.size > 0) {
+                cachedTitleLookup = { map, fetchedAt: Date.now() };
+            }
+            return map;
+        })
+            .finally(() => {
+            inFlightTitleLookup = null;
+        });
+    }
+    return inFlightTitleLookup;
 }
 export async function resolveVideoTitle(videoId) {
     const lookup = await videoTitleLookup();
@@ -63,8 +79,14 @@ export async function fetchUserPlaylists(client, userId, opts = {}) {
 export async function fetchPlaylistDetail(client, userId, playlistName, limit = 25) {
     const playlists = await fetchUserPlaylists(client, userId, { limit: 50 });
     const needle = normalizeName(playlistName);
-    const playlist = playlists.find((p) => normalizeName(p.name) === needle) ??
-        playlists.find((p) => normalizeName(p.name).includes(needle));
+    if (!needle) {
+        return null;
+    }
+    const exact = playlists.find((p) => normalizeName(p.name) === needle);
+    const partialMatches = exact
+        ? []
+        : playlists.filter((p) => normalizeName(p.name).includes(needle));
+    const playlist = exact ?? (partialMatches.length === 1 ? partialMatches[0] : undefined);
     if (!playlist) {
         return null;
     }

@@ -84,6 +84,7 @@ export const accountRoutes = async (fastify) => {
             fullName: session.creds.fullName ?? null,
             isSuperAdmin: session.isSuperAdmin,
             vaultReady: vault.clerk && vault.supabaseAnon,
+            ...(session.profileDegraded ? { degraded: true } : {}),
             auth: "clerk_session_jwt",
             cli: {
                 login: "jexxxus auth login",

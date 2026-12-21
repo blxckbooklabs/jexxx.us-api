@@ -144,7 +144,7 @@ export const chatRoutes = async (server) => {
                 });
             }
             return reply.status(500).send({
-                error: error instanceof Error ? error.message : 'Internal Server Error',
+                error: 'Internal Server Error',
                 traceId
             });
         }
@@ -159,7 +159,7 @@ export const chatRoutes = async (server) => {
             subsystems: {
                 luna: !!process.env.GEMINI_API_KEY,
                 deepseek: true, // Assumes Ollama is available
-                dadabase: !!process.env.CHROMADB_HOST || true,
+                dadabase: Boolean(process.env.CHROMADB_HOST),
                 langfuse: !!process.env.LANGFUSE_PUBLIC_KEY
             }
         };

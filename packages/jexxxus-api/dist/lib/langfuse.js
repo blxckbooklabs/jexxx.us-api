@@ -5,7 +5,8 @@ dotenv.config();
 const publicKey = process.env.LANGFUSE_PUBLIC_KEY || '';
 const secretKey = process.env.LANGFUSE_SECRET_KEY || '';
 const baseUrl = process.env.LANGFUSE_HOST || 'http://localhost:3000';
-if (!publicKey || !secretKey) {
+export const isLangfuseConfigured = Boolean(publicKey && secretKey);
+if (!isLangfuseConfigured) {
     console.warn('Langfuse credentials missing. Sovereign Nervous System is partially offline.');
 }
 export const langfuse = new Langfuse({

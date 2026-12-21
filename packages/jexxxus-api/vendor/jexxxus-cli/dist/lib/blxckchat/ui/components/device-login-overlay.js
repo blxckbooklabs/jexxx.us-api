@@ -94,8 +94,10 @@ export function createDeviceLoginOverlay(screen, options = {}) {
             dotTimer = null;
         }
     };
+    let cancelReject = null;
     const close = () => {
         stopDotTimer();
+        cancelReject = null;
         textSelection.clear();
         modal.hide();
         visible = false;
@@ -105,7 +107,10 @@ export function createDeviceLoginOverlay(screen, options = {}) {
     };
     const cancel = () => {
         cancelled = true;
+        const reject = cancelReject;
+        cancelReject = null;
         close();
+        reject?.(new DeviceLoginCancelledError());
     };
     const copyActiveCode = async (renderView, status) => {
         if (!activeUserCode)
@@ -133,12 +138,11 @@ export function createDeviceLoginOverlay(screen, options = {}) {
         }
     };
     const waitForCancel = () => new Promise((_, reject) => {
-        const tick = setInterval(() => {
-            if (cancelled) {
-                clearInterval(tick);
-                reject(new DeviceLoginCancelledError());
-            }
-        }, 100);
+        if (cancelled) {
+            reject(new DeviceLoginCancelledError());
+            return;
+        }
+        cancelReject = reject;
     });
     return {
         isVisible() {

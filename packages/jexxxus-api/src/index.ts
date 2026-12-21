@@ -58,6 +58,9 @@ const loadServer = async () => {
   const server = Fastify({
     logger: true,
     bodyLimit: 1_048_576, // 1 MiB — agent payloads, not file uploads
+    // Honor X-Forwarded-* behind the reverse proxy so @fastify/rate-limit keys
+    // on the real client IP. Set JEXXXUS_TRUST_PROXY=off when serving directly.
+    trustProxy: process.env.JEXXXUS_TRUST_PROXY === "off" ? false : true,
   });
 
   // Never leak host filesystem paths (e.g. /Users/…) to API clients.

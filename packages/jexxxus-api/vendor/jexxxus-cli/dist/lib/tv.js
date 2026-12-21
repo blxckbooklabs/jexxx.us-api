@@ -322,8 +322,31 @@ export function parseTvRssFeed(xml, baseUrl = getTvPublicBaseUrl()) {
     }
     return videos;
 }
+const MAX_TV_REDIRECTS = 3;
+async function fetchAllowedTvUrl(url, init = {}) {
+    let currentUrl = url;
+    for (let hop = 0; hop <= MAX_TV_REDIRECTS; hop++) {
+        assertAllowedTvPublicBaseUrl(currentUrl);
+        const response = await fetch(currentUrl, {
+            ...init,
+            redirect: "manual",
+            signal: init.signal ?? AbortSignal.timeout(8_000),
+        });
+        if (response.status >= 300 && response.status < 400) {
+            const location = response.headers.get("location");
+            if (!location)
+                return response;
+            const nextUrl = new URL(location, currentUrl).toString();
+            assertAllowedTvPublicBaseUrl(nextUrl);
+            currentUrl = nextUrl;
+            continue;
+        }
+        return response;
+    }
+    throw new Error(`[TV] Too many redirects fetching ${url}`);
+}
 async function fetchRemoteText(url) {
-    const response = await fetch(url, {
+    const response = await fetchAllowedTvUrl(url, {
         headers: { Accept: "text/plain, application/xml, application/rss+xml, */*" },
     });
     if (!response.ok) {
@@ -603,7 +626,7 @@ export async function getTvTranscript(slugOrQuery, baseUrl) {
     const srtUrl = `${apiUrl}&format=srt`;
     // 1. Live TV transcript JSON API
     try {
-        const res = await fetch(apiUrl, { signal: AbortSignal.timeout(8000) });
+        const res = await fetchAllowedTvUrl(apiUrl, { signal: AbortSignal.timeout(8000) });
         if (res.ok) {
             const data = (await res.json());
             const plainText = (data.plain_text || (data.vtt ? vttToPlainText(data.vtt) : "")).trim();
@@ -628,7 +651,7 @@ export async function getTvTranscript(slugOrQuery, baseUrl) {
     }
     // 2. Live static WebVTT file
     try {
-        const res = await fetch(vttUrl, { signal: AbortSignal.timeout(8000) });
+        const res = await fetchAllowedTvUrl(vttUrl, { signal: AbortSignal.timeout(8000) });
         if (res.ok) {
             const vtt = await res.text();
             if (vtt.trim().startsWith("WEBVTT")) {
@@ -674,7 +697,7 @@ export async function listTvTranscripts(baseUrl) {
     const items = [];
     const seen = new Set();
     try {
-        const res = await fetch(`${origin}/api/v1/transcript?list=1`, {
+        const res = await fetchAllowedTvUrl(`${origin}/api/v1/transcript?list=1`, {
             signal: AbortSignal.timeout(8000),
         });
         if (res.ok) {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { supabase } from '../lib/supabase.js';
+import { createUserSupabaseClient, loadApiSupabaseEnv } from '../lib/user-supabase.js';
 // Schema for user profile creation/update
 const userProfileSchema = z.object({
     displayName: z.string().min(1).max(100),
@@ -18,6 +18,13 @@ const userProfileSchema = z.object({
         }),
     }),
 });
+function getUserProfileClient(request) {
+    const env = loadApiSupabaseEnv();
+    const accessToken = request.accessToken;
+    if (!env || !accessToken)
+        return null;
+    return createUserSupabaseClient(env.supabaseUrl, env.supabaseAnonKey, async () => accessToken, 'nxt');
+}
 export const userRoutes = async (fastify) => {
     // Get user profile
     fastify.get('/:userId/profile', async (request, reply) => {
@@ -25,13 +32,18 @@ export const userRoutes = async (fastify) => {
         if (userId !== request.userId) {
             return reply.status(403).send({ error: 'Unauthorized' });
         }
-        const { data, error } = await supabase
+        const client = getUserProfileClient(request);
+        if (!client) {
+            return reply.status(503).send({ error: 'Database unavailable' });
+        }
+        const { data, error } = await client
             .from('user_profiles')
             .select('*')
             .eq('user_id', userId)
             .single();
         if (error) {
-            return reply.status(500).send({ error: error.message });
+            request.log?.error?.({ err: error }, 'users.profile.get_failed');
+            return reply.status(500).send({ error: 'Failed to load user profile' });
         }
         return data;
     });
@@ -41,9 +53,13 @@ export const userRoutes = async (fastify) => {
         if (userId !== request.userId) {
             return reply.status(403).send({ error: 'Unauthorized' });
         }
+        const client = getUserProfileClient(request);
+        if (!client) {
+            return reply.status(503).send({ error: 'Database unavailable' });
+        }
         try {
             const profile = userProfileSchema.parse(request.body);
-            const { data, error } = await supabase
+            const { data, error } = await client
                 .from('user_profiles')
                 .upsert({
                 user_id: userId,
@@ -53,7 +69,8 @@ export const userRoutes = async (fastify) => {
                 .select()
                 .single();
             if (error) {
-                return reply.status(500).send({ error: error.message });
+                request.log?.error?.({ err: error }, 'users.profile.upsert_failed');
+                return reply.status(500).send({ error: 'Failed to update user profile' });
             }
             return data;
         }
@@ -61,6 +78,7 @@ export const userRoutes = async (fastify) => {
             if (error instanceof z.ZodError) {
                 return reply.status(400).send({ error: error.errors });
             }
+            request.log?.error?.({ err: error }, 'users.profile.put_error');
             return reply.status(500).send({ error: 'Internal server error' });
         }
     });
@@ -70,12 +88,17 @@ export const userRoutes = async (fastify) => {
         if (userId !== request.userId) {
             return reply.status(403).send({ error: 'Unauthorized' });
         }
-        const { error } = await supabase
+        const client = getUserProfileClient(request);
+        if (!client) {
+            return reply.status(503).send({ error: 'Database unavailable' });
+        }
+        const { error } = await client
             .from('user_profiles')
             .delete()
             .eq('user_id', userId);
         if (error) {
-            return reply.status(500).send({ error: error.message });
+            request.log?.error?.({ err: error }, 'users.profile.delete_failed');
+            return reply.status(500).send({ error: 'Failed to delete user profile' });
         }
         return reply.status(204).send();
     });

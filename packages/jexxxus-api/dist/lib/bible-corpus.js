@@ -190,8 +190,7 @@ export async function getChapterFromCorpus(bookQuery, chapter) {
     const book = await loadCorpusBook(meta);
     if (!book)
         return null;
-    const ch = book.chapters.find((c) => c.chapter === chapter) ||
-        book.chapters[chapter - 1];
+    const ch = book.chapters.find((c) => c.chapter === chapter);
     if (!ch)
         return null;
     return {
@@ -205,8 +204,7 @@ export async function getVerseFromCorpus(bookQuery, chapter, verse) {
     const hit = await getChapterFromCorpus(bookQuery, chapter);
     if (!hit)
         return null;
-    const v = hit.chapter.verses.find((row) => row.verse === verse) ||
-        hit.chapter.verses[verse - 1];
+    const v = hit.chapter.verses.find((row) => row.verse === verse);
     if (!v?.text)
         return null;
     return {

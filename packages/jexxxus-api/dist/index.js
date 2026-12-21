@@ -17,7 +17,7 @@ import { tvRoutes } from "./routes/v1/tv.js";
 import { veilRoutes } from "./routes/v1/veil.js";
 import { musicRoutes } from "./routes/v1/music.js";
 import { ttsRoutes } from "./routes/v1/tts.js";
-import { getApiSurface, getRateLimitConfig, getVaultConfigStatus, legacyRoutesEnabled, loadCorsOrigins, observabilityRoutesEnabled, publicAiRoutesEnabled, publicTtsRoutesEnabled, validateVaultStartup, } from "./lib/server-config.js";
+import { DEFAULT_PORT, getApiSurface, getRateLimitConfig, getVaultConfigStatus, legacyRoutesEnabled, loadCorsOrigins, observabilityRoutesEnabled, parseAuthorizedParties, publicAiRoutesEnabled, publicTtsRoutesEnabled, validateVaultStartup, } from "./lib/server-config.js";
 const loadServer = async () => {
     const createRequire = (await import("module")).createRequire;
     const req = createRequire(import.meta.url);
@@ -32,9 +32,15 @@ const loadServer = async () => {
         console.warn(`[JEXXXUS | API] Vault config incomplete — missing: ${startup.missing.join(", ")}. ` +
             "Account routes will return 503 until configured.");
     }
+    if (!parseAuthorizedParties()) {
+        console.warn("[JEXXXUS | API] Security warning: CLERK_AUTHORIZED_PARTIES is unset — Clerk JWT azp verification is disabled.");
+    }
     const server = Fastify({
         logger: true,
         bodyLimit: 1_048_576, // 1 MiB — agent payloads, not file uploads
+        // Honor X-Forwarded-* behind the reverse proxy so @fastify/rate-limit keys
+        // on the real client IP. Set JEXXXUS_TRUST_PROXY=off when serving directly.
+        trustProxy: process.env.JEXXXUS_TRUST_PROXY === "off" ? false : true,
     });
     // Never leak host filesystem paths (e.g. /Users/…) to API clients.
     const redactFsPaths = (text) => text
@@ -75,7 +81,10 @@ const loadServer = async () => {
     server.get("/health", async () => ({
         status: "ok",
         surface,
-        vault: vaultStatus,
+        vault: {
+            clerk: vaultStatus.clerk,
+            supabaseAnon: vaultStatus.supabaseAnon,
+        },
     }));
     server.get("/api/v1/openapi.json", async () => getOpenApiSpecPayload());
     server.get("/api/v1/account/schema", async () => getAccountSchemaPayload());
@@ -128,7 +137,7 @@ const loadServer = async () => {
             });
         }
     });
-    const port = Number.parseInt(process.env.PORT || "8080", 10);
+    const port = Number.parseInt(process.env.PORT || String(DEFAULT_PORT), 10);
     await server.listen({ port, host: "0.0.0.0" });
     console.log(`JEXXXUS | API listening on :${port} (surface=${surface}, vault=${startup.ok ? "ready" : "misconfigured"})`);
 };

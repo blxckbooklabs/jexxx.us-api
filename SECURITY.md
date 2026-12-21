@@ -30,6 +30,11 @@ optional (super-admin elevation only).
 API keys created at `POST /api/v1/account/keys` are stored as SHA-256 hashes in Clerk
 `privateMetadata`. The plaintext secret is returned once and is not logged.
 
+Cache-revalidation webhooks verify super-admin JWTs with the same `CLERK_AUTHORIZED_PARTIES`
+`azp` allowlist as the main auth middleware. `Cache-Control: no-store` is applied to every
+authenticated or mutating response (including API-key creation) and to all `401`/`403`
+responses — public GET catalogs stay cacheable.
+
 ### Server configuration tiers
 
 | Variable | Required | Purpose |
@@ -40,6 +45,13 @@ API keys created at `POST /api/v1/account/keys` are stored as SHA-256 hashes in 
 | `JEXXXUS_ACCOUNT_API=off` | Yes (server) | Prevents HTTP loopback to self |
 | `SUPABASE_SERVICE_ROLE_KEY` | No | Super-admin `asUserId` elevation only |
 | `JEXXXUS_SUPER_ADMIN_CLERK_IDS` | No | Comma-separated Clerk user IDs (env only) |
+| `JEXXXUS_TRUST_PROXY` | No | Set `off` when serving directly (default `on` — honors `X-Forwarded-*` behind reverse proxies so rate limiting keys on the real client IP) |
+
+### CORS policy
+
+- Development (`NODE_ENV !== production`): `JEXXXUS_CORS_ORIGINS` merges with the required TTS/vault hosts.
+- Production (`NODE_ENV=production`): an explicit `JEXXXUS_CORS_ORIGINS` value is the **exact** allowlist —
+  required hosts are not merged in — and `http://localhost:*` / `127.0.0.1` origins are never trusted.
 
 ### Route surfaces
 
@@ -74,7 +86,8 @@ Never hardcode Clerk IDs in source. Configure via environment only.
 - [ ] Set `JEXXXUS_ENABLE_PUBLIC_AI_ROUTES=false` if not using chat (prevents LLM provider cost abuse)
 - [ ] Edge TTS is separate (`JEXXXUS_ENABLE_PUBLIC_TTS_ROUTES`, default on) — free Microsoft neural, no API key; rate-limit via `JEXXXUS_TTS_RATE_LIMIT_MAX`
 - [ ] Set `JEXXXUS_ENABLE_OBSERVABILITY=false` (default) or restrict to super-admins
-- [ ] Configure `JEXXXUS_CORS_ORIGINS` to your frontends only
+- [ ] Configure `JEXXXUS_CORS_ORIGINS` to your frontends only — in production (`NODE_ENV=production`) this value is the exact allowlist and localhost origins are always rejected
+- [ ] Leave `JEXXXUS_TRUST_PROXY` on (default) behind a reverse proxy; set `off` only when exposing port 8787 directly
 - [ ] Configure `CLERK_AUTHORIZED_PARTIES` to restrict JWT `azp` (set `JEXXXUS_REQUIRE_AUTHORIZED_PARTIES=true` to fail closed if unset)
 - [ ] TLS terminate at reverse proxy (Caddy, Cloudflare Tunnel)
 - [ ] Verify: `curl /health` then `curl /api/v1/account/me -H "Authorization: Bearer $(jexxxus auth token -q)"`

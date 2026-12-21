@@ -33,8 +33,9 @@ async function startReadlineFallback(provider, _tools, providerLabel, storedConf
         output: process.stdout,
         prompt: chalk.cyan("you> "),
     });
-    rl.prompt();
-    rl.on("line", async (line) => {
+    let inFlight = false;
+    const pendingLines = [];
+    const handleLine = async (line) => {
         const trimmed = line.trim();
         if (isSpuriousMouseInput(trimmed)) {
             rl.prompt();
@@ -93,6 +94,27 @@ async function startReadlineFallback(provider, _tools, providerLabel, storedConf
             console.error(chalk.red(`\n[ERROR] ${err instanceof Error ? err.message : "Unknown error"} — full trace: ~/.jexxxus/crash.log`));
         }
         rl.prompt();
+    };
+    const drainQueue = async () => {
+        if (inFlight)
+            return;
+        inFlight = true;
+        rl.pause();
+        try {
+            while (pendingLines.length > 0) {
+                const nextLine = pendingLines.shift();
+                await handleLine(nextLine);
+            }
+        }
+        finally {
+            inFlight = false;
+            rl.resume();
+        }
+    };
+    rl.prompt();
+    rl.on("line", (line) => {
+        pendingLines.push(line);
+        void drainQueue();
     });
     rl.on("close", () => {
         saveLastUsedProvider(activeConfig);

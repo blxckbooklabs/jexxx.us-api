@@ -39,6 +39,7 @@ export async function resolveBearerAccountSession(userId, accessToken) {
         expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
         refreshedAt: new Date().toISOString(),
     };
+    let profileDegraded = false;
     try {
         const clerk = createClerkClient({
             secretKey: process.env.CLERK_SECRET_KEY,
@@ -54,8 +55,9 @@ export async function resolveBearerAccountSession(userId, accessToken) {
             imageUrl: user.imageUrl,
         };
     }
-    catch {
-        // Proceed with userId-only creds when Clerk profile fetch fails.
+    catch (err) {
+        profileDegraded = true;
+        console.warn("[JEXXXUS | API] Clerk profile fetch failed for userId=%s: %s", userId, err instanceof Error ? err.message : String(err));
     }
     const getAccessToken = async () => accessToken;
     const isSuperAdmin = isSuperAdminClerkUser(userId);
@@ -66,6 +68,7 @@ export async function resolveBearerAccountSession(userId, accessToken) {
         nxt: createUserSupabaseClient(env.supabaseUrl, env.supabaseAnonKey, getAccessToken, "nxt"),
         tv: createUserSupabaseClient(env.supabaseUrl, env.supabaseAnonKey, getAccessToken, "blxckbook"),
         isSuperAdmin,
+        ...(profileDegraded ? { profileDegraded: true } : {}),
     };
     if (isSuperAdmin && operatorEnv) {
         session.operator = {

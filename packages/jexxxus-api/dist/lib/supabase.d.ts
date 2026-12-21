@@ -1,3 +1,4 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 declare let supabase: SupabaseClient | null;
-export { supabase };
+declare let publicSupabase: SupabaseClient | null;
+export { supabase, publicSupabase };

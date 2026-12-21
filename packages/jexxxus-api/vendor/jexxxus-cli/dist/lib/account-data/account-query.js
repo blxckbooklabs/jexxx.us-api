@@ -10,8 +10,14 @@ export function normalizeName(value) {
 }
 export function fuzzyMatchContact(rows, contactName) {
     const needle = normalizeName(contactName);
-    return (rows.find((r) => normalizeName(r.name) === needle) ??
-        rows.find((r) => normalizeName(r.name).includes(needle)));
+    if (!needle)
+        return undefined;
+    const exact = rows.find((r) => normalizeName(r.name) === needle);
+    if (exact)
+        return exact;
+    // Only fall back to substring matching when it resolves unambiguously to a single row.
+    const partial = rows.filter((r) => normalizeName(r.name).includes(needle));
+    return partial.length === 1 ? partial[0] : undefined;
 }
 function truncateNotes(notes, max = 240) {
     const trimmed = notes.trim();

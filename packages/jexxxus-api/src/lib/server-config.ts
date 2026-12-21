@@ -57,9 +57,14 @@ const DEFAULT_CORS_ORIGINS = [
   "https://www.jexxxus.com",
 ] as const;
 
+const isProduction = () => process.env.NODE_ENV === "production";
+
 /**
- * CORS allowlist. `JEXXXUS_CORS_ORIGINS` (comma-separated) is merged with
- * REQUIRED_CORS_ORIGINS so env tightening cannot drop bible/veil TTS hosts.
+ * CORS allowlist.
+ * - `JEXXXUS_CORS_ORIGINS` (comma-separated) is merged with REQUIRED_CORS_ORIGINS
+ *   so env tightening cannot drop bible/veil TTS hosts in development.
+ * - In production (`NODE_ENV=production`), `http://localhost:*` is never trusted,
+ *   and an explicit `JEXXXUS_CORS_ORIGINS` value is the exact allowlist.
  */
 export function loadCorsOrigins(): string[] {
   const raw = process.env.JEXXXUS_CORS_ORIGINS?.trim();
@@ -69,6 +74,14 @@ export function loadCorsOrigins(): string[] {
         .map((o) => o.trim())
         .filter(Boolean)
     : [];
+  if (isProduction()) {
+    const rejectLocal = (origin: string) => !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin);
+    if (fromEnv.length > 0) {
+      // Explicit production allowlist — env tightening is honored exactly.
+      return [...new Set(fromEnv.filter(rejectLocal))];
+    }
+    return [...new Set([...DEFAULT_CORS_ORIGINS].filter(rejectLocal))];
+  }
   const base = fromEnv.length > 0 ? fromEnv : [...DEFAULT_CORS_ORIGINS];
   return [...new Set([...REQUIRED_CORS_ORIGINS, ...base])];
 }

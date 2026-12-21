@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { verifyToken } from "@clerk/backend";
 import { isSuperAdminClerkUser } from "./super-admin.js";
+import { parseAuthorizedParties } from "./server-config.js";
 
 function safeCompare(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
@@ -43,7 +44,13 @@ export async function authorizeRevalidateRequest(request: {
     const clerkSecretKey = process.env.CLERK_SECRET_KEY?.trim();
     if (clerkSecretKey) {
       try {
-        const claims = await verifyToken(bearer, { secretKey: clerkSecretKey });
+        const authorizedParties = parseAuthorizedParties();
+        const claims = await verifyToken(bearer, {
+          secretKey: clerkSecretKey,
+          // Share the azp allowlist with auth.ts so revalidation tokens can't
+          // come from an unauthorized Clerk app.
+          ...(authorizedParties ? { authorizedParties } : {}),
+        });
         const userId = claims.sub;
         if (userId && isSuperAdminClerkUser(userId)) {
           return { ok: true, via: "super-admin" };

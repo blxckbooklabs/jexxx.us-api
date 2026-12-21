@@ -1,6 +1,7 @@
 import { verifyToken } from "@clerk/backend";
 import { parseAuthorizedParties } from "../lib/server-config.js";
 const CLOCK_SKEW_MS = 10_000;
+let warnedMissingAuthorizedParties = false;
 export const authMiddleware = async (request, reply) => {
     const authHeader = request.headers.authorization;
     if (!authHeader?.startsWith("Bearer ")) {
@@ -19,8 +20,21 @@ export const authMiddleware = async (request, reply) => {
             message: "CLERK_SECRET_KEY is not configured on JEXXXUS | API.",
         });
     }
+    const authorizedParties = parseAuthorizedParties();
+    if (!authorizedParties) {
+        const requireAzp = process.env.JEXXXUS_REQUIRE_AUTHORIZED_PARTIES?.trim().toLowerCase();
+        if (requireAzp === "true" || requireAzp === "1") {
+            return reply.status(503).send({
+                error: "misconfigured",
+                message: "CLERK_AUTHORIZED_PARTIES is required when JEXXXUS_REQUIRE_AUTHORIZED_PARTIES is enabled.",
+            });
+        }
+        if (!warnedMissingAuthorizedParties) {
+            warnedMissingAuthorizedParties = true;
+            console.warn("[JEXXXUS | API] CLERK_AUTHORIZED_PARTIES is unset — Clerk JWT azp check is skipped. Set CLERK_AUTHORIZED_PARTIES in production.");
+        }
+    }
     try {
-        const authorizedParties = parseAuthorizedParties();
         const verified = await verifyToken(token, {
             secretKey: process.env.CLERK_SECRET_KEY,
             clockSkewInMs: CLOCK_SKEW_MS,

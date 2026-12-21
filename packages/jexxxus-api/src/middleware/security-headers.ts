@@ -10,7 +10,11 @@ export async function registerSecurityHeaders(server: any): Promise<void> {
     reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     reply.header("Cross-Origin-Resource-Policy", "same-site");
     // API returns JSON — discourage MIME sniffing and caching of auth responses.
-    if (reply.statusCode === 401 || reply.statusCode === 403) {
+    // Never cache authenticated bodies (Bearer session, tools/execute results)
+    // or mutating responses; keep public GET catalogs cacheable.
+    const isAuthed = Boolean(_request?.headers?.authorization);
+    const isMutating = _request?.method !== "GET" && _request?.method !== "HEAD";
+    if (reply.statusCode === 401 || reply.statusCode === 403 || isAuthed || isMutating) {
       reply.header("Cache-Control", "no-store");
     }
     return payload;

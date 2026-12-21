@@ -1,7 +1,7 @@
 name: OpenCode GitHub Actions
 on:
-  issue_comment:
-    types: [created]
+  # `issue_comment` trigger disabled: upstream action anomalyco/opencode/github
+  # no longer resolves (the github/ directory was removed from anomalyco/opencode).
   workflow_dispatch:
     inputs:
       task:
@@ -12,18 +12,17 @@ permissions: {}
 
 jobs:
   opencode:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (
-        github.event_name == 'issue_comment' &&
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
-        contains(github.event.comment.body, '/opencode')
-      )
+    # DISABLED (security): upstream `anomalyco/opencode/github` action no longer
+    # resolves — it cannot be pinned to a verified commit SHA. Before enabling:
+    # 1) point `uses` at the new upstream path pinned to a full 40-char SHA,
+    # 2) re-scope job permissions (contents/issues/pull-requests: write → read),
+    # 3) re-add the `issue_comment` trigger with the original guard below.
+    if: false
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      issues: write
-      pull-requests: write
+      contents: read
+      issues: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # TODO: Pin anomalyco/opencode/github to a verified full commit SHA before enabling in production.

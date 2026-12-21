@@ -287,10 +287,26 @@ export function resolveEnvApiKey(entry) {
 export function defaultModelFor(entry) {
     return entry.suggestedModels[0] ?? "gpt-4o";
 }
+export function validateProviderBaseUrl(rawUrl) {
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    }
+    catch {
+        throw new Error(`Invalid provider base URL: ${rawUrl}`);
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new Error(`Provider base URL must use http:// or https:// (got ${parsed.protocol})`);
+    }
+    if (parsed.username || parsed.password) {
+        throw new Error("Provider base URL must not embed credentials.");
+    }
+    return rawUrl.replace(/\/+$/, "");
+}
 export function resolveBaseUrl(entry, override) {
     const trimmed = override?.trim();
     if (trimmed)
-        return trimmed;
+        return validateProviderBaseUrl(trimmed);
     return entry.baseUrl;
 }
 //# sourceMappingURL=catalog.js.map

@@ -1,4 +1,9 @@
 /**
+ * Validate a secure.jexxx.us base URL override.
+ * Allows https://secure.jexxx.us (and https://*.jexxx.us) plus loopback for local dev/tests.
+ */
+export declare function assertAllowedSecureBaseUrl(rawUrl: string): string;
+/**
  * Overridable for local dev/testing against a non-production secure.jexxx.us
  * deploy. Read lazily (not as a module-load-time constant) so tests can set
  * JEXXXUS_SECURE_URL after this module has already been imported.
@@ -43,7 +48,7 @@ export declare function saveCredentials(creds: Credentials): void;
  */
 export declare function deleteCredentials(): void;
 /**
- * Generate a random device code (6-8 character alphanumeric)
+ * Generate a cryptographically random device code (8 character alphanumeric)
  */
 export declare function generateDeviceCode(): string;
 /**

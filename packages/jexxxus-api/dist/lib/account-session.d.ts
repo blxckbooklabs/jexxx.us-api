@@ -16,6 +16,7 @@ export type AuthenticatedAccountSession = {
     nxt: SupabaseClient;
     tv: SupabaseClient;
     isSuperAdmin: boolean;
+    profileDegraded?: boolean;
     operator?: {
         blxckbook: SupabaseClient;
         nxt: SupabaseClient;

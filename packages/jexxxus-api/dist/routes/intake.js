@@ -11,36 +11,23 @@ const intakeSchema = z.object({
 export const intakeRoutes = async (server) => {
     server.post('/', async (request, reply) => {
         try {
-            console.log('');
-            console.log('╔══════════════════════════════════════════╗');
-            console.log('║     SOVEREIGN INTAKE RECEIVED            ║');
-            console.log('╚══════════════════════════════════════════╝');
-            console.log('');
-            console.log('Raw Request Body:', JSON.stringify(request.body, null, 2));
-            console.log('');
             const submission = intakeSchema.parse(request.body);
-            console.log('Validated Submission:', JSON.stringify(submission, null, 2));
-            console.log('');
-            console.log('═══════════════════════════════════════════');
-            console.log('');
-            // TODO: Re-enable Supabase insert after validation
-            // For now, just confirm receipt
-            return reply.status(200).send({
-                status: 'success',
-                message: 'Intake data received by API. Validation passed.',
-                data: submission,
+            request.log?.info?.({
+                archetype: submission.archetype ?? null,
+                referral_source: submission.referral_source,
+                has_dossier: Boolean(submission.raw_dossier),
+            }, 'intake.validated_not_persisted');
+            // Persistence is currently disabled; return 501 rather than a false 200 confirmation.
+            return reply.status(501).send({
+                status: 'not_implemented',
+                message: 'Intake persistence is currently disabled.',
             });
         }
         catch (error) {
-            console.error('');
-            console.error('╔══════════════════════════════════════════╗');
-            console.error('║     INTAKE VALIDATION FAILED             ║');
-            console.error('╚══════════════════════════════════════════╝');
-            console.error('Error:', error);
-            console.error('');
             if (error instanceof z.ZodError) {
-                return reply.status(400).send({ error: error.errors });
+                return reply.status(400).send({ error: 'Validation failed' });
             }
+            request.log?.error?.({ err: error }, 'intake.error');
             return reply.status(500).send({ error: 'Internal Server Error' });
         }
     });

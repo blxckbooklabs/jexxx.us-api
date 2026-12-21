@@ -25,5 +25,6 @@ export declare function listCatalogEntries(): readonly ProviderCatalogEntry[];
 export declare function normalizeProviderId(id: string): string;
 export declare function resolveEnvApiKey(entry: ProviderCatalogEntry): string | undefined;
 export declare function defaultModelFor(entry: ProviderCatalogEntry): string;
+export declare function validateProviderBaseUrl(rawUrl: string): string;
 export declare function resolveBaseUrl(entry: ProviderCatalogEntry, override?: string): string | undefined;
 //# sourceMappingURL=catalog.d.ts.map

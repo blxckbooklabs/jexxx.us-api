@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as readline from "readline";
+import { Writable } from "stream";
 import { defaultModelFor, getCatalogEntry, listCatalogEntries, resolveBaseUrl, resolveEnvApiKey, } from "./providers/catalog.js";
 const CONFIG_DIR = path.join(os.homedir(), ".jexxxus");
 export const CREDENTIALS_PATH = path.join(CONFIG_DIR, "credentials.json");
@@ -170,6 +171,31 @@ function prompt(question) {
         });
     });
 }
+function promptSecret(question) {
+    let muted = false;
+    const mutedStdout = new Writable({
+        write(chunk, encoding, callback) {
+            if (!muted) {
+                process.stdout.write(chunk, encoding);
+            }
+            callback();
+        },
+    });
+    const rl = readline.createInterface({
+        input: process.stdin,
+        output: mutedStdout,
+        terminal: Boolean(process.stdin.isTTY),
+    });
+    return new Promise((resolve) => {
+        rl.question(question, (answer) => {
+            rl.close();
+            if (process.stdin.isTTY)
+                process.stdout.write("\n");
+            resolve(answer.trim());
+        });
+        muted = true;
+    });
+}
 /** Build a stored config from catalog + user input (TUI or CLI). */
 export function buildProviderConfig(input) {
     const entry = getCatalogEntry(input.catalogId);
@@ -220,7 +246,7 @@ export async function runConfigureFlow() {
             }
         }
         if (!apiKey) {
-            apiKey = await prompt(`${entry.label} API key: `);
+            apiKey = await promptSecret(`${entry.label} API key: `);
             if (!apiKey)
                 throw new Error("API key is required.");
         }

@@ -25,6 +25,7 @@ export interface MusicCatalogEntry {
 export declare const MUSIC_CATALOG: readonly MusicCatalogEntry[];
 /** Live-synced catalog from JEXXXUS | API (`GET /api/v1/music/catalog`) with static fallback. */
 export declare function fetchLiveMusicCatalog(force?: boolean): Promise<MusicCatalogEntry[]>;
+export declare function assertAllowedMusicPublicBaseUrl(rawUrl: string): string;
 export declare function getMusicPublicBaseUrl(): string;
 export declare function getMusicPublicEndpoints(baseUrl?: string): MusicPublicEndpoints;
 export declare function listMusicCatalog(limit?: number): MusicCatalogEntry[];

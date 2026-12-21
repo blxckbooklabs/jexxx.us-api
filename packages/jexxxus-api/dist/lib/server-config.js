@@ -2,6 +2,7 @@
  * Central server configuration for JEXXXUS | API.
  * Safe to import at startup — never logs secret values.
  */
+export const DEFAULT_PORT = 8787;
 const TRUTHY = new Set(["1", "true", "yes", "on"]);
 const DISABLED = new Set(["off", "false", "0", "disabled", "none"]);
 function envFlag(name, defaultValue) {
@@ -14,15 +15,14 @@ function envFlag(name, defaultValue) {
         return false;
     return defaultValue;
 }
-/** Which route bundles are mounted. `vault` = account + tools only (OSS default). */
+/** Which route bundles are mounted. Defaults to `vault` (fail-closed). */
 export function getApiSurface() {
     const raw = process.env.JEXXXUS_API_SURFACE?.trim().toLowerCase();
     if (raw === "full" || raw === "all" || raw === "empire")
         return "full";
     if (raw === "vault" || raw === "account")
         return "vault";
-    // Backward compatible: existing empire deploys keep all routes unless opted in.
-    return "full";
+    return "vault";
 }
 export function isVaultOnlySurface() {
     return getApiSurface() === "vault";
@@ -52,9 +52,13 @@ const DEFAULT_CORS_ORIGINS = [
     "https://jexxxus.com",
     "https://www.jexxxus.com",
 ];
+const isProduction = () => process.env.NODE_ENV === "production";
 /**
- * CORS allowlist. `JEXXXUS_CORS_ORIGINS` (comma-separated) is merged with
- * REQUIRED_CORS_ORIGINS so env tightening cannot drop bible/veil TTS hosts.
+ * CORS allowlist.
+ * - `JEXXXUS_CORS_ORIGINS` (comma-separated) is merged with REQUIRED_CORS_ORIGINS
+ *   so env tightening cannot drop bible/veil TTS hosts in development.
+ * - In production (`NODE_ENV=production`), `http://localhost:*` is never trusted,
+ *   and an explicit `JEXXXUS_CORS_ORIGINS` value is the exact allowlist.
  */
 export function loadCorsOrigins() {
     const raw = process.env.JEXXXUS_CORS_ORIGINS?.trim();
@@ -64,6 +68,14 @@ export function loadCorsOrigins() {
             .map((o) => o.trim())
             .filter(Boolean)
         : [];
+    if (isProduction()) {
+        const rejectLocal = (origin) => !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin);
+        if (fromEnv.length > 0) {
+            // Explicit production allowlist — env tightening is honored exactly.
+            return [...new Set(fromEnv.filter(rejectLocal))];
+        }
+        return [...new Set([...DEFAULT_CORS_ORIGINS].filter(rejectLocal))];
+    }
     const base = fromEnv.length > 0 ? fromEnv : [...DEFAULT_CORS_ORIGINS];
     return [...new Set([...REQUIRED_CORS_ORIGINS, ...base])];
 }
@@ -127,15 +139,15 @@ export function validateVaultStartup() {
         missing.push("JEXXXUS_ACCOUNT_API=off (prevents HTTP loopback)");
     return { ok: missing.length === 0, missing };
 }
-/** Legacy empire routes (chat, intake, user profiles, obs). Off in vault surface. */
+/** Legacy empire routes (chat, intake, user profiles, obs). Off unless explicitly opted in on `full` surface. */
 export function legacyRoutesEnabled() {
-    return !isVaultOnlySurface() && envFlag("JEXXXUS_ENABLE_LEGACY_ROUTES", true);
+    return !isVaultOnlySurface() && envFlag("JEXXXUS_ENABLE_LEGACY_ROUTES", false);
 }
-/** Public AI routes can incur provider cost — disable on self-hosted OSS unless intended. */
+/** Public AI routes can incur provider cost — off unless explicitly opted in on `full` surface. */
 export function publicAiRoutesEnabled() {
     if (isVaultOnlySurface())
         return false;
-    return envFlag("JEXXXUS_ENABLE_PUBLIC_AI_ROUTES", true);
+    return envFlag("JEXXXUS_ENABLE_PUBLIC_AI_ROUTES", false);
 }
 /**
  * Public Edge TTS (Microsoft neural via edge-tts / msedge-tts).
