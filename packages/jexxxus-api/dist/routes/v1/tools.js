@@ -18,6 +18,26 @@ const executeSchema = z.object({
     args: z.record(z.unknown()).default({}),
     confirm: z.boolean().optional(),
 });
+/**
+ * Explicit allowlist of read-only tools — everything else is treated as
+ * mutating (deny-by-default) and subject to per-user write rate limiting,
+ * even if the registry doesn't flag it as requiring confirmation.
+ */
+const READ_ONLY_TOOLS = new Set([
+    "bible_query",
+    "veil_query",
+    "tv_query",
+    "law_query",
+    "music_query",
+    "docs_query",
+    "account_query",
+    "list_notifications",
+    "get_relationship_status",
+    "get_point_ledger",
+    "get_contact_message_history",
+    "get_vault_asset_details",
+    "list_feed_posts",
+]);
 async function loadApiToolRegistry() {
     const registryMod = await loadCliModule("lib/blxckchat/tools/registry.js");
     return registryMod.buildToolRegistry({
@@ -117,8 +137,10 @@ export const toolsRoutes = async (fastify) => {
             });
         }
         const userId = session.creds.userId;
-        // Per-Clerk-user write rate limiting for destructive/mutating tools
-        if (entry.requiresConfirmation) {
+        // Per-Clerk-user write rate limiting — applied to every tool that is not
+        // on the explicit read-only allowlist (deny-by-default), regardless of
+        // the registry's confirmation flag.
+        if (!READ_ONLY_TOOLS.has(normalized)) {
             const rl = checkUserWriteRateLimit(userId);
             if (!rl.allowed) {
                 reply.header?.("Retry-After", String(rl.retryAfterSec));

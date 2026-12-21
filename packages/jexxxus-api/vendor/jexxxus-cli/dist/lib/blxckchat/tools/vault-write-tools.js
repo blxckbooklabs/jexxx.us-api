@@ -162,7 +162,8 @@ export const updateContactContextTool = {
         "off-platform simulated chats). Default mode is 'append', which adds a dated Markdown section " +
         "without overwriting existing notes. Call this proactively whenever the user shares new facts, " +
         "preferences, vibe, memories, or boundaries about a contact. Never stash raw phone/email here " +
-        "(use update_contact for phone/email). Requires /auth login.",
+        "(use update_contact for phone/email). mode='replace' overwrites the entire vault and is " +
+        "destructive, so the whole tool requires confirm: true. Requires /auth login.",
     parameters: {
         type: "object",
         properties: {
@@ -186,7 +187,8 @@ export const updateContactContextTool = {
         },
         required: ["contactName", "markdown"],
     },
-    requiresConfirmation: false,
+    // Confirm-gated: mode='replace' overwrites the contact's entire Context Vault.
+    requiresConfirmation: true,
     async execute(args) {
         const contactName = String(args.contactName ?? "").trim();
         const markdown = String(args.markdown ?? "").trim();
@@ -216,7 +218,8 @@ export const uploadContactMarkdownTool = {
     description: "Save an attached or pasted Markdown file (e.g. Granola meeting notes, call transcript, or dossier) " +
         "into a contact's multi-file Markdown Context Vault (`public.contact_markdown_files`) in BLXCKBOOK " +
         "and NXT. Optionally pin it to the top. Call update_contact_context too if you also want to distill " +
-        "key takeaways into the contact's top-level Master Context File. Requires /auth login.",
+        "key takeaways into the contact's top-level Master Context File. Writes up to 60KB per call and " +
+        "requires confirm: true. Requires /auth login.",
     parameters: {
         type: "object",
         properties: {
@@ -248,7 +251,8 @@ export const uploadContactMarkdownTool = {
         },
         required: ["contactName", "title", "content"],
     },
-    requiresConfirmation: false,
+    // Confirm-gated: inserts up to 60KB into the contact's Markdown vault.
+    requiresConfirmation: true,
     async execute(args) {
         const contactName = String(args.contactName ?? "").trim();
         const title = String(args.title ?? "").trim();
@@ -747,7 +751,9 @@ export const generateCallSummaryTool = {
             },
         },
     },
-    requiresConfirmation: false,
+    // Confirm-gated: triggers up to 10 outbound paid LLM calls per request and
+    // can overwrite existing ai_summary values when regenerate is true.
+    requiresConfirmation: true,
     async execute(args) {
         const resolved = await resolveAuthenticatedAccountSession();
         if (!resolved.ok)

@@ -64,6 +64,13 @@ export function normalizeContactUpdates(updates) {
  * triggers keep both in the same column shape for shared fields, but never
  * accept id/user_id/created_at regardless of target. */
 const PROTECTED_FIELDS = new Set(["id", "user_id", "created_at"]);
+/**
+ * Safe-to-interpolate Clerk-ish user id: prefix + word chars only. Blocks the
+ * PostgREST filter-syntax characters (`(`, `)`, `,`, `.`) that could inject
+ * into `.or()` strings; does not enforce Clerk's exact length (fixtures and
+ * test ids are shorter).
+ */
+const CLERK_USER_ID_PATTERN = /^user_[A-Za-z0-9_-]+$/;
 function sanitizeContactUpdates(updates) {
     const fields = {};
     const rejected = [];
@@ -74,6 +81,19 @@ function sanitizeContactUpdates(updates) {
         }
         if (!CONTACT_UPDATABLE_SET.has(key)) {
             rejected.push(key);
+            continue;
+        }
+        // linked_ecosystem_id routes cross-user linkage (feeds the .or() tier
+        // filters in connections.ts) — only accept real Clerk user IDs or null,
+        // never arbitrary strings that could inject PostgREST filter syntax.
+        if (key === "linked_ecosystem_id") {
+            const v = typeof value === "string" ? value.trim() : value;
+            const isEmpty = v === null || v === undefined || v === "";
+            if (!isEmpty && (typeof v !== "string" || !CLERK_USER_ID_PATTERN.test(v))) {
+                rejected.push(key);
+                continue;
+            }
+            fields[key] = isEmpty ? null : v;
             continue;
         }
         fields[key] = value;
@@ -527,6 +547,11 @@ export async function markNotificationsRead(session, notificationIds) {
 export async function getPointLedgerSummary(session, limit = 15) {
     const vault = resolveVaultClient(session, "nxt");
     const uid = vault.effectiveUserId;
+    // Defense in depth: .or() interpolates into PostgREST filter syntax — the
+    // id must be a real Clerk user id before it can appear in that string.
+    if (!CLERK_USER_ID_PATTERN.test(uid)) {
+        return { ok: false, message: "Invalid session user id." };
+    }
     const [tiersRes, txRes] = await Promise.all([
         vault.client
             .from("relationship_tiers")

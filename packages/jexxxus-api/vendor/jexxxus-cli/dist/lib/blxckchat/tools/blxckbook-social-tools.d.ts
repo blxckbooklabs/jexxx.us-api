@@ -11,6 +11,14 @@ export declare function ownedStoragePath(userId: string, raw: unknown): string |
 export declare function safeVaultFilename(raw: unknown): string | {
     error: string;
 };
+/**
+ * Validate a vault-media upload against the allowlist: MIME must be allowed for
+ * the asset kind, the filename extension must match, and the magic bytes must
+ * agree — rejects active content (HTML, SVG, scripts) at every layer.
+ */
+export declare function validateVaultMedia(bytes: Buffer, contentType: string, kind: string, filename: string): string | {
+    error: string;
+};
 export declare const getContactMessageHistoryTool: BlxckchatTool;
 export declare const sendContactMessageTool: BlxckchatTool;
 export declare const getVaultAssetDetailsTool: BlxckchatTool;
