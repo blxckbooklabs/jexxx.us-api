@@ -81,6 +81,7 @@ export async function fetchBlxckbookExport(supabase, userId, email) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (j) => ({
         id: j.id,
+        ownerUserId: j.user_id,
         title: j.title || "Untitled",
         content: j.content || "",
         date: new Date(j.created_at).toLocaleDateString("en-US", {

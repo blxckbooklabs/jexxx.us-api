@@ -27,6 +27,7 @@ export interface BlxckbookContact {
 }
 export interface BlxckbookJournalEntry {
     id: string;
+    ownerUserId?: string;
     title: string;
     content: string;
     date: string;

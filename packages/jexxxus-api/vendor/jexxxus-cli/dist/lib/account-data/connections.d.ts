@@ -44,9 +44,19 @@ export interface EventInviteRow {
     notes: string | null;
     status: string;
 }
+export interface JournalCollabInviteRow {
+    id: string;
+    journal_id: string;
+    owner_user_id: string;
+    owner_name: string;
+    journal_title: string;
+    status: string;
+    created_at: string;
+}
 export interface NotificationSummary {
     contactNotifications: ContactNotificationRow[];
     pendingInvites: EventInviteRow[];
+    pendingJournalInvites: JournalCollabInviteRow[];
 }
 /**
  * List unread/recent contact-connection notifications and pending event

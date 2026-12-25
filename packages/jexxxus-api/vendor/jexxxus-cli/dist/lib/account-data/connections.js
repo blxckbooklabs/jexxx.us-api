@@ -24,6 +24,13 @@ export async function listNotifications(session) {
         .eq("status", "pending")
         .order("created_at", { ascending: false })
         .limit(20);
+    const { data: journalInvites } = await publicSchema.client
+        .from("journal_collaborators")
+        .select("id, journal_id, owner_user_id, owner_name, journal_title, status, created_at")
+        .eq("collaborator_user_id", publicSchema.effectiveUserId)
+        .eq("status", "pending")
+        .order("created_at", { ascending: false })
+        .limit(20);
     const rawNotifs = (notifs ?? []);
     let linkedIds = new Set();
     if (rawNotifs.length > 0) {
@@ -41,6 +48,7 @@ export async function listNotifications(session) {
             alreadyConnected: linkedIds.has(n.actor_user_id),
         })),
         pendingInvites: (invites ?? []),
+        pendingJournalInvites: (journalInvites ?? []),
     };
 }
 /**

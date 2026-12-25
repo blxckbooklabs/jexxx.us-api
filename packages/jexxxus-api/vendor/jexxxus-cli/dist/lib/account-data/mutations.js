@@ -360,10 +360,76 @@ export async function uploadContactMarkdownFile(session, contactName, title, con
             `NXT: https://dxsh.nxt.jexxx.us/contacts/${match.id}`,
     };
 }
+async function inviteCollaboratorsByName(session, entryId, entryTitle, collaboratorContactNames) {
+    const invited = [];
+    const skipped = [];
+    if (!collaboratorContactNames.length)
+        return { invited, skipped };
+    const vault = resolveVaultClient(session, "blxckbook");
+    const publicVault = resolveVaultClient(session, "nxt");
+    const { data: contacts } = await vault.client
+        .from("contacts")
+        .select("id, name, photo, linked_ecosystem_id")
+        .eq("user_id", vault.effectiveUserId);
+    const contactRows = (contacts ?? []);
+    const ownerName = session.creds.fullName?.trim() ||
+        session.creds.email?.split("@")[0] ||
+        "A connection";
+    const seenEcoIds = new Set();
+    for (const rawName of collaboratorContactNames) {
+        const cleanName = rawName.trim();
+        if (!cleanName)
+            continue;
+        const match = fuzzyMatchContact(contactRows, cleanName);
+        if (!match) {
+            skipped.push(`${cleanName} (not found in contacts)`);
+            continue;
+        }
+        if (!match.linked_ecosystem_id) {
+            skipped.push(`${match.name} (not linked to an on-platform JEXXXUS account yet)`);
+            continue;
+        }
+        if (match.linked_ecosystem_id === vault.effectiveUserId) {
+            skipped.push(`${match.name} (cannot invite yourself)`);
+            continue;
+        }
+        if (seenEcoIds.has(match.linked_ecosystem_id))
+            continue;
+        seenEcoIds.add(match.linked_ecosystem_id);
+        const { error } = await publicVault.client
+            .from("journal_collaborators")
+            .upsert({
+            journal_id: entryId,
+            owner_user_id: vault.effectiveUserId,
+            owner_name: ownerName,
+            owner_avatar_url: null,
+            collaborator_user_id: match.linked_ecosystem_id,
+            collaborator_name: match.name,
+            collaborator_avatar_url: match.photo || null,
+            journal_title: entryTitle || "Untitled Reflection",
+            status: "pending",
+        }, { onConflict: "journal_id,collaborator_user_id" });
+        if (error) {
+            skipped.push(`${match.name} (${error.message})`);
+            continue;
+        }
+        // Notify the invitee via BLXCKBOOK/NXT shared contact_notifications bell
+        await publicVault.client.from("contact_notifications").insert({
+            recipient_user_id: match.linked_ecosystem_id,
+            actor_user_id: vault.effectiveUserId,
+            actor_name: ownerName,
+            actor_avatar_url: null,
+            kind: "journal_collab_invite",
+        });
+        invited.push(match.name);
+    }
+    return { invited, skipped };
+}
 /**
- * Create a BLXCKBOOK journal entry, optionally linked to existing contacts
- * by name (fuzzy-matched, same as updateContact). NXT has no journal
- * concept today — journal entries are BLXCKBOOK-only.
+ * Create a BLXCKBOOK journal entry, optionally privately associated with
+ * contacts (`linkedContactNames` -> `api.journal_contact_links`) and/or
+ * inviting on-platform connections to collaborate (`collaboratorContactNames`
+ * -> `public.journal_collaborators` + BLXCKBOOK/NXT notification).
  */
 export async function addJournalEntry(session, title, content, options) {
     const vault = resolveVaultClient(session, "blxckbook");
@@ -384,34 +450,64 @@ export async function addJournalEntry(session, title, content, options) {
         };
     }
     const entryId = inserted.id;
+    const associatedNames = [];
+    const unmatchedAssoc = [];
     if (options?.linkedContactNames?.length) {
         const { data: contacts } = await vault.client
             .from("contacts")
             .select("id, name")
             .eq("user_id", vault.effectiveUserId);
-        const linkRows = options.linkedContactNames
-            .map((name) => fuzzyMatchContact((contacts ?? []), name))
-            .filter((c) => Boolean(c))
-            .map((c) => ({
-            user_id: vault.effectiveUserId,
-            journal_id: entryId,
-            contact_id: c.id,
-        }));
+        const contactList = (contacts ?? []);
+        const linkRows = [];
+        const seenContactIds = new Set();
+        for (const name of options.linkedContactNames) {
+            const match = fuzzyMatchContact(contactList, name);
+            if (!match) {
+                unmatchedAssoc.push(name);
+                continue;
+            }
+            if (seenContactIds.has(match.id))
+                continue;
+            seenContactIds.add(match.id);
+            associatedNames.push(match.name);
+            linkRows.push({
+                user_id: vault.effectiveUserId,
+                journal_id: entryId,
+                contact_id: match.id,
+            });
+        }
         if (linkRows.length > 0) {
             await vault.client.from("journal_contact_links").insert(linkRows);
         }
     }
+    const collabResult = options?.collaboratorContactNames?.length
+        ? await inviteCollaboratorsByName(session, entryId, title, options.collaboratorContactNames)
+        : { invited: [], skipped: [] };
+    const parts = [`Created journal entry "${title}" (id ${entryId}).`];
+    if (associatedNames.length > 0) {
+        parts.push(`Privately associated with: ${associatedNames.join(", ")}.`);
+    }
+    if (unmatchedAssoc.length > 0) {
+        parts.push(`Unmatched contacts (not associated): ${unmatchedAssoc.join(", ")}.`);
+    }
+    if (collabResult.invited.length > 0) {
+        parts.push(`Sent collaboration invites (shared edit access once accepted) to: ${collabResult.invited.join(", ")}.`);
+    }
+    if (collabResult.skipped.length > 0) {
+        parts.push(`Could not invite to collaborate: ${collabResult.skipped.join("; ")}.`);
+    }
+    parts.push("Open in BLXCKBOOK: https://dxsh.blxckbook.jexxx.us/#journal");
     return {
         ok: true,
-        message: `Created journal entry "${title}" (id ${entryId}).`,
+        message: parts.join(" "),
         entryId,
     };
 }
 async function findJournalEntry(vault, entryIdOrTitle) {
+    // Rely on api.journal_entries RLS so accepted collaborators can also locate shared entries
     const { data } = await vault.client
         .from("journal_entries")
-        .select("id, title")
-        .eq("user_id", vault.effectiveUserId);
+        .select("id, title, content, user_id");
     const rows = (data ?? []);
     const direct = rows.find((r) => r.id === entryIdOrTitle);
     if (direct)
@@ -421,7 +517,7 @@ async function findJournalEntry(vault, entryIdOrTitle) {
         rows.find((r) => normalizeName(r.title ?? "").includes(needle)) ??
         null);
 }
-/** Update an existing BLXCKBOOK journal entry's title/content/tags/contact links, matched by id or title. */
+/** Update an existing BLXCKBOOK journal entry (owned or accepted collaborative), matched by id or title. */
 export async function updateJournalEntry(session, entryIdOrTitle, updates) {
     const vault = resolveVaultClient(session, "blxckbook");
     const entry = await findJournalEntry(vault, entryIdOrTitle);
@@ -431,22 +527,31 @@ export async function updateJournalEntry(session, entryIdOrTitle, updates) {
     const fields = {};
     if (updates.title !== undefined)
         fields.title = updates.title;
-    if (updates.content !== undefined)
+    if (updates.content !== undefined) {
         fields.content = updates.content;
+    }
+    else if (updates.appendContent !== undefined && updates.appendContent.trim()) {
+        const existing = (entry.content ?? "").trimEnd();
+        fields.content = existing
+            ? `${existing}\n\n${updates.appendContent.trim()}`
+            : updates.appendContent.trim();
+    }
     if (updates.tags !== undefined)
         fields.tags = updates.tags;
-    if (Object.keys(fields).length === 0 && updates.linkedContactNames === undefined) {
+    if (Object.keys(fields).length === 0 &&
+        updates.linkedContactNames === undefined &&
+        !updates.collaboratorContactNames?.length) {
         return {
             ok: false,
-            message: "No updatable fields provided (title, content, tags, linkedContactNames).",
+            message: "No updatable fields provided (title, content, appendContent, tags, linkedContactNames, collaboratorContactNames).",
         };
     }
     if (Object.keys(fields).length > 0) {
+        // RLS on api.journal_entries permits UPDATE for owner OR accepted collaborator
         const { error } = await vault.client
             .from("journal_entries")
-            .update(fields)
-            .eq("id", entry.id)
-            .eq("user_id", vault.effectiveUserId);
+            .update({ ...fields, updated_at: new Date().toISOString() })
+            .eq("id", entry.id);
         if (error)
             return { ok: false, message: `Update failed: ${error.message}` };
     }
@@ -473,7 +578,206 @@ export async function updateJournalEntry(session, entryIdOrTitle, updates) {
             }
         }
     }
-    return { ok: true, message: `Updated journal entry "${entry.title}".` };
+    const parts = [`Updated journal entry "${updates.title ?? entry.title}" (id ${entry.id}).`];
+    if (updates.collaboratorContactNames?.length) {
+        if (entry.user_id !== vault.effectiveUserId) {
+            parts.push("Only the journal entry owner can invite additional collaborators.");
+        }
+        else {
+            const collab = await inviteCollaboratorsByName(session, entry.id, updates.title ?? entry.title, updates.collaboratorContactNames);
+            if (collab.invited.length > 0) {
+                parts.push(`Sent collaboration invites to: ${collab.invited.join(", ")}.`);
+            }
+            if (collab.skipped.length > 0) {
+                parts.push(`Could not invite: ${collab.skipped.join("; ")}.`);
+            }
+        }
+    }
+    return { ok: true, message: parts.join(" ") };
+}
+/**
+ * Manage collaborative access on a BLXCKBOOK journal entry:
+ * invite an on-platform connection, accept/decline an incoming invite,
+ * remove/leave collaboration, or list collaborators & pending invites.
+ */
+export async function manageJournalCollaboration(session, args) {
+    const vault = resolveVaultClient(session, "blxckbook");
+    const publicVault = resolveVaultClient(session, "nxt");
+    if (args.action === "list") {
+        let query = publicVault.client
+            .from("journal_collaborators")
+            .select("*")
+            .order("created_at", { ascending: false });
+        if (args.entryIdOrTitle?.trim()) {
+            const entry = await findJournalEntry(vault, args.entryIdOrTitle.trim());
+            if (!entry) {
+                return {
+                    ok: false,
+                    message: `No journal entry matching "${args.entryIdOrTitle}" found.`,
+                };
+            }
+            query = query.eq("journal_id", entry.id);
+        }
+        const { data, error } = await query;
+        if (error)
+            return { ok: false, message: `Failed to list collaborations: ${error.message}` };
+        const rows = (data ?? []);
+        if (rows.length === 0) {
+            return { ok: true, message: "No journal collaborations or pending invites found." };
+        }
+        const lines = rows.map((r) => {
+            const role = r.owner_user_id === vault.effectiveUserId ? "owner" : "invited";
+            return `• [${r.status}] "${r.journal_title}" (journal_id: ${r.journal_id}, invite_id: ${r.id}) — ${role === "owner"
+                ? `collaborator: ${r.collaborator_name}`
+                : `from: ${r.owner_name}`}`;
+        });
+        return { ok: true, message: `Journal collaborations:\n${lines.join("\n")}` };
+    }
+    if (args.action === "invite") {
+        if (!args.entryIdOrTitle?.trim()) {
+            return { ok: false, message: "entryIdOrTitle is required for action=invite." };
+        }
+        if (!args.contactName?.trim()) {
+            return { ok: false, message: "contactName is required for action=invite." };
+        }
+        const entry = await findJournalEntry(vault, args.entryIdOrTitle.trim());
+        if (!entry) {
+            return {
+                ok: false,
+                message: `No journal entry matching "${args.entryIdOrTitle}" found.`,
+            };
+        }
+        if (entry.user_id !== vault.effectiveUserId) {
+            return {
+                ok: false,
+                message: "Only the owner of this journal entry can invite collaborators.",
+            };
+        }
+        const res = await inviteCollaboratorsByName(session, entry.id, entry.title, [
+            args.contactName.trim(),
+        ]);
+        if (res.invited.length === 0) {
+            return {
+                ok: false,
+                message: `Could not invite ${args.contactName}: ${res.skipped.join("; ") || "unknown error"}.`,
+            };
+        }
+        return {
+            ok: true,
+            message: `Sent collaboration invite for "${entry.title}" to ${res.invited.join(", ")}. They will get shared edit access once they accept in BLXCKBOOK or NXT notifications.`,
+        };
+    }
+    if (args.action === "accept" || args.action === "decline") {
+        const nextStatus = args.action === "accept" ? "accepted" : "declined";
+        const { data: pending, error: fetchErr } = await publicVault.client
+            .from("journal_collaborators")
+            .select("*")
+            .eq("collaborator_user_id", vault.effectiveUserId)
+            .eq("status", "pending")
+            .order("created_at", { ascending: false });
+        if (fetchErr) {
+            return { ok: false, message: `Failed to look up pending invites: ${fetchErr.message}` };
+        }
+        const rows = (pending ?? []);
+        if (rows.length === 0) {
+            return { ok: false, message: "You have no pending journal collaboration invites." };
+        }
+        let target;
+        if (args.inviteId?.trim()) {
+            target = rows.find((r) => r.id === args.inviteId.trim());
+        }
+        else if (args.entryIdOrTitle?.trim()) {
+            const needle = normalizeName(args.entryIdOrTitle);
+            target =
+                rows.find((r) => r.journal_id === args.entryIdOrTitle.trim()) ??
+                    rows.find((r) => normalizeName(r.journal_title).includes(needle));
+        }
+        else if (args.contactName?.trim()) {
+            const needle = normalizeName(args.contactName);
+            target = rows.find((r) => normalizeName(r.owner_name).includes(needle));
+        }
+        else if (rows.length === 1) {
+            target = rows[0];
+        }
+        if (!target) {
+            return {
+                ok: false,
+                message: `Multiple or unmatched pending invites (${rows.length}). Specify inviteId or entryIdOrTitle.`,
+            };
+        }
+        const { error: updErr } = await publicVault.client
+            .from("journal_collaborators")
+            .update({ status: nextStatus })
+            .eq("id", target.id);
+        if (updErr) {
+            return { ok: false, message: `Failed to ${args.action} invite: ${updErr.message}` };
+        }
+        // Mark companion contact_notifications ping as read
+        await publicVault.client
+            .from("contact_notifications")
+            .update({ read: true })
+            .eq("recipient_user_id", vault.effectiveUserId)
+            .eq("actor_user_id", target.owner_user_id)
+            .eq("kind", "journal_collab_invite");
+        return {
+            ok: true,
+            message: nextStatus === "accepted"
+                ? `Accepted collaboration invite from ${target.owner_name} on "${target.journal_title}". You now have shared read & edit access in BLXCKBOOK (https://dxsh.blxckbook.jexxx.us/#journal).`
+                : `Declined collaboration invite from ${target.owner_name} on "${target.journal_title}".`,
+        };
+    }
+    // action === "remove" (owner revoking a collaborator OR collaborator leaving)
+    const { data: allRows, error: listErr } = await publicVault.client
+        .from("journal_collaborators")
+        .select("*");
+    if (listErr) {
+        return { ok: false, message: `Failed to look up collaborations: ${listErr.message}` };
+    }
+    const rows = (allRows ?? []);
+    let target;
+    if (args.inviteId?.trim()) {
+        target = rows.find((r) => r.id === args.inviteId.trim());
+    }
+    else {
+        let candidates = rows;
+        if (args.entryIdOrTitle?.trim()) {
+            const entry = await findJournalEntry(vault, args.entryIdOrTitle.trim());
+            if (entry) {
+                candidates = candidates.filter((r) => r.journal_id === entry.id);
+            }
+            else {
+                const needle = normalizeName(args.entryIdOrTitle);
+                candidates = candidates.filter((r) => normalizeName(r.journal_title).includes(needle));
+            }
+        }
+        if (args.contactName?.trim()) {
+            const needle = normalizeName(args.contactName);
+            candidates = candidates.filter((r) => normalizeName(r.collaborator_name).includes(needle) ||
+                normalizeName(r.owner_name).includes(needle));
+        }
+        if (candidates.length === 1)
+            target = candidates[0];
+    }
+    if (!target) {
+        return {
+            ok: false,
+            message: "Could not uniquely match a collaboration row to remove. Pass inviteId, or both entryIdOrTitle and contactName.",
+        };
+    }
+    const { error: delErr } = await publicVault.client
+        .from("journal_collaborators")
+        .delete()
+        .eq("id", target.id);
+    if (delErr) {
+        return { ok: false, message: `Failed to remove collaboration: ${delErr.message}` };
+    }
+    const isSelf = target.collaborator_user_id === vault.effectiveUserId;
+    return {
+        ok: true,
+        message: isSelf
+            ? `Left collaborative journal entry "${target.journal_title}".`
+            : `Revoked ${target.collaborator_name}'s collaborative access to "${target.journal_title}".`,
+    };
 }
 /** Add a non-date BLXCKBOOK timeline event / milestone directly in api.timeline_events. */
 export async function addTimelineEvent(session, fields) {

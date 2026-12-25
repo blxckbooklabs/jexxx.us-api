@@ -83,25 +83,54 @@ export interface AddJournalEntryResult {
     message: string;
     entryId?: string;
 }
+export interface JournalCollaboratorRow {
+    id: string;
+    journal_id: string;
+    owner_user_id: string;
+    owner_name: string;
+    owner_avatar_url: string | null;
+    collaborator_user_id: string;
+    collaborator_name: string;
+    collaborator_avatar_url: string | null;
+    journal_title: string;
+    status: "pending" | "accepted" | "declined";
+    created_at: string;
+    updated_at: string;
+}
 /**
- * Create a BLXCKBOOK journal entry, optionally linked to existing contacts
- * by name (fuzzy-matched, same as updateContact). NXT has no journal
- * concept today — journal entries are BLXCKBOOK-only.
+ * Create a BLXCKBOOK journal entry, optionally privately associated with
+ * contacts (`linkedContactNames` -> `api.journal_contact_links`) and/or
+ * inviting on-platform connections to collaborate (`collaboratorContactNames`
+ * -> `public.journal_collaborators` + BLXCKBOOK/NXT notification).
  */
 export declare function addJournalEntry(session: AuthenticatedAccountSession, title: string, content: string, options?: {
     tags?: string[];
     linkedContactNames?: string[];
+    collaboratorContactNames?: string[];
 }): Promise<AddJournalEntryResult>;
 export interface JournalEntryMutationResult {
     ok: boolean;
     message: string;
 }
-/** Update an existing BLXCKBOOK journal entry's title/content/tags/contact links, matched by id or title. */
+/** Update an existing BLXCKBOOK journal entry (owned or accepted collaborative), matched by id or title. */
 export declare function updateJournalEntry(session: AuthenticatedAccountSession, entryIdOrTitle: string, updates: {
     title?: string;
     content?: string;
+    appendContent?: string;
     tags?: string[];
     linkedContactNames?: string[];
+    collaboratorContactNames?: string[];
+}): Promise<JournalEntryMutationResult>;
+/**
+ * Manage collaborative access on a BLXCKBOOK journal entry:
+ * invite an on-platform connection, accept/decline an incoming invite,
+ * remove/leave collaboration, or list collaborators & pending invites.
+ */
+export declare function manageJournalCollaboration(session: AuthenticatedAccountSession, args: {
+    action: "invite" | "accept" | "decline" | "remove" | "list";
+    entryIdOrTitle?: string;
+    contactName?: string;
+    inviteId?: string;
 }): Promise<JournalEntryMutationResult>;
 /** Add a non-date BLXCKBOOK timeline event / milestone directly in api.timeline_events. */
 export declare function addTimelineEvent(session: AuthenticatedAccountSession, fields: {

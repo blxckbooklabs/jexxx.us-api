@@ -1,4 +1,22 @@
 import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { getBlockedSensitivePathReason } from "./local-file-tools.js";
+const MANAGED_ROOT_DIR = path.join(os.homedir(), ".jexxxus");
+const EXPORTS_ROOT = path.join(MANAGED_ROOT_DIR, "exports");
+const ALLOWED_SYNC_ROOTS = ["exports", "imports", "workspace"].map((sub) => path.join(MANAGED_ROOT_DIR, sub));
+function isPathWithin(baseDir, targetPath) {
+    const rel = path.relative(baseDir, targetPath);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+function resolveContainedPath(rawPath, rootDir) {
+    const expanded = rawPath.startsWith("~")
+        ? path.join(os.homedir(), rawPath.slice(1))
+        : rawPath;
+    return path.isAbsolute(expanded)
+        ? path.normalize(expanded)
+        : path.join(rootDir, expanded);
+}
 import { resolveAuthenticatedAccountSession, } from "../../account-data/session.js";
 import { executeToolViaApi, getJexxxusApiBaseUrl, syncBlxckbookExportViaApi, } from "../../account-data/jexxxus-api-client.js";
 /**
@@ -8,7 +26,7 @@ import { executeToolViaApi, getJexxxusApiBaseUrl, syncBlxckbookExportViaApi, } f
 function shouldProxyWriteViaApi(session) {
     return Boolean(getJexxxusApiBaseUrl()) && (!session.blxckbook || session.mode === "api");
 }
-import { addContact, updateContact, updateContactContext, uploadContactMarkdownFile, deleteContact, addJournalEntry, updateJournalEntry, deleteJournalEntry, addContactEvent, updateContactEvent, deleteContactEvent, sendDateInvite, respondToDateInvite, addTimelineEvent, managePlaylist, syncBlxckbookExport, generateCallSummary, } from "../../account-data/mutations.js";
+import { addContact, updateContact, updateContactContext, uploadContactMarkdownFile, deleteContact, addJournalEntry, updateJournalEntry, deleteJournalEntry, manageJournalCollaboration, addContactEvent, updateContactEvent, deleteContactEvent, sendDateInvite, respondToDateInvite, addTimelineEvent, managePlaylist, syncBlxckbookExport, generateCallSummary, } from "../../account-data/mutations.js";
 import { exportVaultToDisk } from "../../account-data/export-to-disk.js";
 import { CONTACT_UPDATABLE_FIELD_LIST, CONTACT_UPDATE_PROPERTIES, } from "./contact-update-schema.js";
 function resolveContactUpdates(args) {
@@ -325,9 +343,11 @@ export const deleteContactTool = {
 };
 export const addJournalEntryTool = {
     name: "add_journal_entry",
-    description: "Create a new BLXCKBOOK journal entry for the signed-in user, optionally linked to existing " +
-        "contacts by name. Shows up live in the dashboard. Journal entries are BLXCKBOOK-only (NXT " +
-        "has no journal concept). Requires /auth login.",
+    description: "Create a new BLXCKBOOK journal entry for the signed-in user. Supports BOTH private " +
+        "contact association (`linkedContactNames` — private to your vault, contact cannot see it) " +
+        "AND collaborative note sharing (`collaboratorContactNames` — invites on-platform connections " +
+        "for shared read & edit access once they accept via BLXCKBOOK/NXT notifications). Shows up " +
+        "live in the dashboard. Journal entries are BLXCKBOOK-only. Requires /auth login.",
     parameters: {
         type: "object",
         properties: {
@@ -337,7 +357,12 @@ export const addJournalEntryTool = {
             linkedContactNames: {
                 type: "array",
                 items: { type: "string" },
-                description: "Optional contact names to link this entry to (fuzzy-matched)",
+                description: "Optional contact names to PRIVATELY associate with this entry in your vault (fuzzy-matched; contact cannot see the entry)",
+            },
+            collaboratorContactNames: {
+                type: "array",
+                items: { type: "string" },
+                description: "Optional on-platform connection names to INVITE TO COLLABORATE on this entry (fuzzy-matched; grants shared read & edit access once they accept)",
             },
         },
         required: ["title", "content"],
@@ -360,25 +385,39 @@ export const addJournalEntryTool = {
         if (Array.isArray(args.linkedContactNames)) {
             options.linkedContactNames = args.linkedContactNames;
         }
+        if (Array.isArray(args.collaboratorContactNames)) {
+            options.collaboratorContactNames = args.collaboratorContactNames;
+        }
         const result = await addJournalEntry(resolved.session, title, content, options);
         return result.message;
     },
 };
 export const updateJournalEntryTool = {
     name: "update_journal_entry",
-    description: "Update an existing BLXCKBOOK journal entry's title, content, or tags — matched by id (if " +
-        "known from account_query) or by fuzzy title match. Requires /auth login.",
+    description: "Update an existing BLXCKBOOK journal entry (owned or accepted collaborative) — matched by id " +
+        "(from account_query) or fuzzy title. Supports replacing `content` OR appending via " +
+        "`appendContent`, updating private `linkedContactNames`, or inviting additional on-platform " +
+        "`collaboratorContactNames` (owner only). Requires /auth login.",
     parameters: {
         type: "object",
         properties: {
             entryIdOrTitle: { type: "string", description: "Journal entry id or title to match" },
             title: { type: "string", description: "New title (omit to leave unchanged)" },
-            content: { type: "string", description: "New content (omit to leave unchanged)" },
+            content: { type: "string", description: "Full replacement content (omit to leave unchanged)" },
+            appendContent: {
+                type: "string",
+                description: "Text to append to the end of the existing journal entry without overwriting it",
+            },
             tags: { type: "array", items: { type: "string" }, description: "New tags (omit to leave unchanged)" },
             linkedContactNames: {
                 type: "array",
                 items: { type: "string" },
-                description: "Optional replacement list of linked contact names (fuzzy-matched)",
+                description: "Optional replacement list of privately associated contact names (fuzzy-matched)",
+            },
+            collaboratorContactNames: {
+                type: "array",
+                items: { type: "string" },
+                description: "Optional on-platform connection names to invite to collaborate (owner only)",
             },
         },
         required: ["entryIdOrTitle"],
@@ -399,12 +438,73 @@ export const updateJournalEntryTool = {
             updates.title = args.title;
         if (typeof args.content === "string")
             updates.content = args.content;
+        if (typeof args.appendContent === "string")
+            updates.appendContent = args.appendContent;
         if (Array.isArray(args.tags))
             updates.tags = args.tags;
         if (Array.isArray(args.linkedContactNames)) {
             updates.linkedContactNames = args.linkedContactNames.filter((x) => typeof x === "string");
         }
+        if (Array.isArray(args.collaboratorContactNames)) {
+            updates.collaboratorContactNames = args.collaboratorContactNames.filter((x) => typeof x === "string");
+        }
         const result = await updateJournalEntry(resolved.session, entryIdOrTitle, updates);
+        return result.message;
+    },
+};
+export const manageJournalCollaborationTool = {
+    name: "manage_journal_collaboration",
+    description: "Manage collaborative note sharing on BLXCKBOOK journal entries (distinct from private " +
+        "contact association). Actions: " +
+        "`invite` — invite an on-platform connection (contactName) to co-edit a journal entry (entryIdOrTitle); " +
+        "`accept` / `decline` — respond to an incoming journal collaboration invite; " +
+        "`remove` — revoke a collaborator (as owner) or leave a shared note (as collaborator); " +
+        "`list` — list collaborators & pending invites (optionally filtered by entryIdOrTitle). " +
+        "Requires /auth login.",
+    parameters: {
+        type: "object",
+        properties: {
+            action: {
+                type: "string",
+                enum: ["invite", "accept", "decline", "remove", "list"],
+                description: "Collaboration action to perform",
+            },
+            entryIdOrTitle: {
+                type: "string",
+                description: "Journal entry id or fuzzy title (required for invite; optional filter for list/accept/decline/remove)",
+            },
+            contactName: {
+                type: "string",
+                description: "On-platform connection name (required for invite; optional for accept/decline/remove)",
+            },
+            inviteId: {
+                type: "string",
+                description: "Optional collaboration invite id (from list_notifications or action=list)",
+            },
+        },
+        required: ["action"],
+    },
+    requiresConfirmation: true,
+    async execute(args) {
+        const actionRaw = String(args.action ?? "").trim().toLowerCase();
+        if (!["invite", "accept", "decline", "remove", "list"].includes(actionRaw)) {
+            return `Error: unknown action "${actionRaw}". Use invite, accept, decline, remove, or list.`;
+        }
+        const action = actionRaw;
+        const resolved = await resolveAuthenticatedAccountSession();
+        if (!resolved.ok)
+            return `Error: ${resolved.message}`;
+        if (shouldProxyWriteViaApi(resolved.session)) {
+            return executeToolViaApi(resolved.session, "manage_journal_collaboration", args, true);
+        }
+        const payload = { action };
+        if (typeof args.entryIdOrTitle === "string")
+            payload.entryIdOrTitle = args.entryIdOrTitle;
+        if (typeof args.contactName === "string")
+            payload.contactName = args.contactName;
+        if (typeof args.inviteId === "string")
+            payload.inviteId = args.inviteId;
+        const result = await manageJournalCollaboration(resolved.session, payload);
         return result.message;
     },
 };
@@ -674,7 +774,15 @@ export const exportVaultTool = {
     async execute(args) {
         const target = args.target ?? "all";
         const destinationDir = typeof args.destinationDir === "string" ? args.destinationDir : undefined;
-        const result = await exportVaultToDisk(target, destinationDir);
+        let resolvedDestination;
+        if (destinationDir) {
+            const candidate = resolveContainedPath(destinationDir, EXPORTS_ROOT);
+            if (!isPathWithin(EXPORTS_ROOT, candidate)) {
+                return `Error: export_vault destination must be inside ${EXPORTS_ROOT}.`;
+            }
+            resolvedDestination = candidate;
+        }
+        const result = await exportVaultToDisk(target, resolvedDestination);
         if (result.error)
             return `Error: ${result.error}`;
         return `Exported to: ${result.paths.join(", ")}`;
@@ -699,11 +807,18 @@ export const syncExportFileTool = {
         const filePath = String(args.filePath ?? "").trim();
         if (!filePath)
             return "Error: filePath is required.";
-        if (!fs.existsSync(filePath))
-            return `Error: file not found at ${filePath}.`;
+        const resolvedFile = resolveContainedPath(filePath, EXPORTS_ROOT);
+        if (!ALLOWED_SYNC_ROOTS.some((root) => isPathWithin(root, resolvedFile))) {
+            return "Error: sync_export_file is restricted to ~/.jexxxus/{exports,imports,workspace}.";
+        }
+        const blockedReason = getBlockedSensitivePathReason(resolvedFile);
+        if (blockedReason)
+            return `Error: ${blockedReason}.`;
+        if (!fs.existsSync(resolvedFile))
+            return `Error: file not found at ${resolvedFile}.`;
         let payload;
         try {
-            payload = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+            payload = JSON.parse(fs.readFileSync(resolvedFile, "utf-8"));
         }
         catch {
             return "Error: file is not valid JSON.";

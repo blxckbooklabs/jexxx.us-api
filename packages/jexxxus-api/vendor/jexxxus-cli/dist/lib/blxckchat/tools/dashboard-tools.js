@@ -1,10 +1,22 @@
 import { runDoctorFromEnv } from "../../doctor.js";
 import { loadOperatorEnv } from "../../env.js";
-import { createOperatorClient } from "../../supabase.js";
 import { createNotificationsClient, sendSystemNotification, } from "../../notifications.js";
 import { parseCsvFile, rowsToContacts } from "../../csv.js";
 import { importContacts } from "../../contacts.js";
 import { getImportOwnerError } from "../../guards.js";
+import { resolveAuthenticatedAccountSession, } from "../../account-data/session.js";
+async function resolveSuperAdminSession() {
+    const resolved = await resolveAuthenticatedAccountSession();
+    if (!resolved.ok)
+        return { ok: false, error: resolved.message };
+    if (!resolved.session.isSuperAdmin || !resolved.session.operator) {
+        return {
+            ok: false,
+            error: "This tool requires JEXXXUS super-admin credentials and operator env.",
+        };
+    }
+    return { ok: true, session: resolved.session };
+}
 export const doctorTool = {
     name: "run_doctor",
     description: "Verify JEXXXUS operator credentials and MAMAbase connectivity. Read-only diagnostic.",
@@ -20,6 +32,9 @@ export const doctorTool = {
     },
     requiresConfirmation: false,
     async execute(args) {
+        const gate = await resolveSuperAdminSession();
+        if (!gate.ok)
+            return `Error: ${gate.error}`;
         const target = args.target;
         const report = await runDoctorFromEnv(target);
         return JSON.stringify(report);
@@ -48,6 +63,9 @@ export const notifyTool = {
     },
     requiresConfirmation: true,
     async execute(args) {
+        const gate = await resolveSuperAdminSession();
+        if (!gate.ok)
+            return `Error: ${gate.error}`;
         const env = loadOperatorEnv();
         if (!env)
             return "Error: missing operator credentials (.env not configured).";
@@ -90,19 +108,19 @@ export const importContactsTool = {
     },
     requiresConfirmation: true,
     async execute(args) {
+        const gate = await resolveSuperAdminSession();
+        if (!gate.ok)
+            return `Error: ${gate.error}`;
         const userId = args.userId;
         const ownerError = getImportOwnerError(userId, false);
         if (ownerError)
             return `Error: ${ownerError}`;
-        const env = loadOperatorEnv();
-        if (!env)
-            return "Error: missing operator credentials (.env not configured).";
         const rows = await parseCsvFile(args.filePath);
         const { contacts, skippedInvalid } = rowsToContacts(rows, userId);
         if (contacts.length === 0)
             return "No valid contacts found in CSV.";
         const target = args.target ?? "blxckbook";
-        const client = createOperatorClient(env, target);
+        const client = target === "nxt" ? gate.session.operator.nxt : gate.session.operator.blxckbook;
         const imported = await importContacts(client, contacts, Boolean(args.force));
         return `Imported ${imported} contact(s) into ${target} (${skippedInvalid} row(s) skipped for missing Name).`;
     },

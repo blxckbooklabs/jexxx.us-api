@@ -8,6 +8,7 @@ export declare const uploadContactMarkdownTool: BlxckchatTool;
 export declare const deleteContactTool: BlxckchatTool;
 export declare const addJournalEntryTool: BlxckchatTool;
 export declare const updateJournalEntryTool: BlxckchatTool;
+export declare const manageJournalCollaborationTool: BlxckchatTool;
 export declare const addTimelineEventTool: BlxckchatTool;
 export declare const deleteJournalEntryTool: BlxckchatTool;
 export declare const manageContactEventTool: BlxckchatTool;
