@@ -21,14 +21,37 @@ function isReadableFile(filePath: string): boolean {
   }
 }
 
+let verifiedVendorRev: string | null = null;
+
+function verifyVendorIntegrity(distRoot: string): void {
+  if (verifiedVendorRev !== null) return;
+  const vendorBase = path.dirname(distRoot);
+  if (path.basename(vendorBase) !== "jexxxus-cli") return;
+  const revPath = path.join(vendorBase, "VENDOR_REV");
+  if (!isReadableFile(revPath)) {
+    throw new Error(
+      `Vendored CLI integrity check failed: missing ${revPath}. Re-run scripts/vendor-jexxxus-cli.sh.`,
+    );
+  }
+  const rev = fs.readFileSync(revPath, "utf8").trim();
+  if (!rev || rev.length < 4) {
+    throw new Error(`Vendored CLI integrity check failed: empty or invalid VENDOR_REV at ${revPath}.`);
+  }
+  verifiedVendorRev = rev;
+}
+
 /** Resolve built @jexxxus/cli dist: vendor (stable) → npm → monorepo sibling (dev). */
 export function cliDistRoot(): string {
   const cwd = process.cwd();
-  const envOverride = process.env.JEXXXUS_CLI_DIST?.trim();
+  const rawOverride = process.env.JEXXXUS_CLI_DIST?.trim();
+  const envOverride =
+    rawOverride && path.isAbsolute(rawOverride) && !rawOverride.includes("..")
+      ? path.resolve(rawOverride)
+      : null;
 
   const candidates = [
-    // Explicit override (ops / LaunchAgent)
-    envOverride || null,
+    // Explicit override (ops / LaunchAgent — must be absolute without traversal)
+    envOverride,
     // Vendored copy next to this package (preferred for api.jexxx.us LaunchAgent)
     path.resolve(HERE, "..", "..", "vendor", "jexxxus-cli", "dist"),
     path.resolve(cwd, "vendor", "jexxxus-cli", "dist"),
@@ -48,6 +71,7 @@ export function cliDistRoot(): string {
       failures.push(root);
       continue;
     }
+    verifyVendorIntegrity(root);
     return root;
   }
 

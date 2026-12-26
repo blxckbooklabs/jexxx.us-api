@@ -75,6 +75,7 @@ export declare function getTokenExpiryMinutes(creds: Credentials): number;
 /**
  * Ensure token is valid — refreshes via secure.jexxx.us when expired or
  * expiring within 5 minutes (Clerk session JWTs are often ~60s TTL).
+ * Deduplicates concurrent refreshes to avoid racing on rotating refresh tokens.
  */
 export declare function ensureValidToken(refreshFn?: (refreshToken: string) => Promise<Credentials>, options?: LoadCredentialsOptions): Promise<Credentials>;
 /** Human-readable auth status for TUI / slash /status output. */

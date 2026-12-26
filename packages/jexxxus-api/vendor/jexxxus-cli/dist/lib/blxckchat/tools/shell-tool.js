@@ -33,11 +33,22 @@ export function isBlockedCommand(command) {
  * invocation still requires interactive confirmation (see confirm.ts) on
  * top of the hard blocklist above, which cannot be overridden by confirming.
  */
+const SCRUB_ENV_RE = /^(?:SUPABASE_|CLERK_|JEXXXUS_|HF_TOKEN|OPENAI_|XAI_|VENICE_|ABLITERATION_|ANTHROPIC_|GEMINI_|GOOGLE_API|GROQ_|DATABASE_URL|.*(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_PRIVATE_KEY)$)/i;
+function buildScrubbedEnv() {
+    const env = {};
+    for (const [k, v] of Object.entries(process.env)) {
+        if (v === undefined || SCRUB_ENV_RE.test(k))
+            continue;
+        env[k] = v;
+    }
+    return env;
+}
+const PINNED_SHELL_CWD = process.cwd();
 export const shellTool = {
     name: "run_shell",
-    description: "Execute a shell command on the operator's local machine. Destructive patterns " +
-        "(rm -rf, DROP TABLE, git push --force, sudo, etc.) are hard-blocked and cannot be run " +
-        "even if confirmed. Use only when the user's request genuinely requires shell access.",
+    description: "Execute a shell command on the operator's local machine (opt-in --shell, per-call confirm, scrubbed env, pinned cwd). " +
+        "Destructive patterns (rm -rf, DROP TABLE, git push --force, sudo, etc.) are blocked as a guardrail. " +
+        "Use only when the user's request genuinely requires shell access.",
     parameters: {
         type: "object",
         properties: {
@@ -53,6 +64,8 @@ export const shellTool = {
         }
         try {
             const { stdout, stderr } = await execAsync(command, {
+                cwd: PINNED_SHELL_CWD,
+                env: buildScrubbedEnv(),
                 timeout: 30_000,
                 maxBuffer: 1024 * 1024,
             });

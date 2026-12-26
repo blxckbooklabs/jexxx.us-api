@@ -1,3 +1,4 @@
+import { validateJexxxusServiceUrl } from "./jexxxus-api-client.js";
 import { resolveTvClient, resolveVaultClient } from "./session.js";
 import { fuzzyMatchContact, normalizeName } from "./account-query.js";
 /**
@@ -1438,7 +1439,8 @@ export async function generateCallSummary(session, options = {}) {
     if (!token) {
         return "Error: Clerk access token unavailable. Run `jexxxus auth login` or sign in to BLXCKCHAT.";
     }
-    const endpoint = process.env.BLXCKCHAT_CALL_SUMMARY_URL?.trim() || DEFAULT_CALL_SUMMARY_URL;
+    const rawEndpoint = process.env.BLXCKCHAT_CALL_SUMMARY_URL?.trim() || DEFAULT_CALL_SUMMARY_URL;
+    const endpoint = validateJexxxusServiceUrl(rawEndpoint, "BLXCKCHAT_CALL_SUMMARY_URL");
     const results = [];
     for (const row of targets) {
         const id = String(row.id ?? "");
@@ -1461,6 +1463,7 @@ export async function generateCallSummary(session, options = {}) {
         try {
             const res = await fetch(endpoint, {
                 method: "POST",
+                redirect: "error",
                 headers: {
                     "Content-Type": "application/json",
                     Authorization: `Bearer ${token}`,

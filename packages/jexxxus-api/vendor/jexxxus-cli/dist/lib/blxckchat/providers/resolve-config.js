@@ -1,15 +1,18 @@
-import { defaultModelFor, getCatalogEntry, normalizeProviderId, resolveBaseUrl, resolveEnvApiKey, } from "./catalog.js";
+import { defaultModelFor, getCatalogEntry, normalizeProviderId, resolveBaseUrl, resolveEnvApiKey, validateProviderBaseUrl, } from "./catalog.js";
 export function resolveStoredProvider(stored) {
     const catalogId = normalizeProviderId(stored.provider);
     const entry = getCatalogEntry(catalogId);
     if (!entry) {
         const adapter = inferLegacyAdapter(catalogId);
+        const baseUrl = stored.baseUrl?.trim()
+            ? validateProviderBaseUrl(stored.baseUrl.trim())
+            : undefined;
         return {
             catalogId,
             provider: catalogId,
             adapter,
             apiKey: stored.apiKey,
-            baseUrl: stored.baseUrl,
+            baseUrl,
             model: stored.model,
         };
     }

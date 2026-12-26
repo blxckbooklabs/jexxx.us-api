@@ -1,6 +1,31 @@
 const DISABLED = new Set(["off", "false", "0", "disabled", "none"]);
+const SAFE_HOSTNAME_RE = /^[a-z0-9.-]+$/i;
 /** Fail fast when JEXXXUS | API is unreachable — avoids Vercel function timeouts. */
 const API_FETCH_TIMEOUT_MS = 8_000;
+/**
+ * Strict allowlist validator for credential-bearing JEXXXUS service URLs.
+ * Allows https://*.jexxx.us (or http(s)://localhost|127.0.0.1 for local dev)
+ * and rejects embedded credentials or arbitrary third-party hosts.
+ */
+export function validateJexxxusServiceUrl(raw, envName) {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    if (url.username || url.password) {
+        throw new Error(`${envName} must not contain embedded credentials.`);
+    }
+    const host = url.hostname.toLowerCase();
+    if (!SAFE_HOSTNAME_RE.test(host)) {
+        throw new Error(`${envName} contains an invalid hostname.`);
+    }
+    const isLocal = host === "localhost" || host === "127.0.0.1";
+    const isJexxxus = host === "jexxx.us" || host.endsWith(".jexxx.us");
+    if (!isJexxxus && !isLocal) {
+        throw new Error(`${envName} must target https://*.jexxx.us (or localhost/127.0.0.1 for dev); got ${host}.`);
+    }
+    if (url.protocol !== "https:" && !isLocal) {
+        throw new Error(`${envName} must use https:// (got ${url.protocol}//${url.host}).`);
+    }
+    return url.toString().replace(/\/$/, "");
+}
 export function getJexxxusApiBaseUrl() {
     const flag = process.env.JEXXXUS_ACCOUNT_API?.trim().toLowerCase();
     if (flag && DISABLED.has(flag))
@@ -10,7 +35,7 @@ export function getJexxxusApiBaseUrl() {
         "https://api.jexxx.us";
     if (DISABLED.has(url.toLowerCase()))
         return null;
-    return url.replace(/\/$/, "");
+    return validateJexxxusServiceUrl(url, "JEXXXUS_API_URL");
 }
 async function resolveAccessToken(session) {
     if (session.resolveAccessToken) {
@@ -41,6 +66,7 @@ async function accountApiFetch(session, path, init) {
         response = await fetch(`${base}${path}`, {
             ...init,
             headers,
+            redirect: "error",
             signal: AbortSignal.timeout(API_FETCH_TIMEOUT_MS),
         });
     }
@@ -99,7 +125,7 @@ export async function fetchAccountExportViaApi(session, options) {
  * (`POST /api/v1/tools/execute`) using only the user's Clerk Bearer JWT — no
  * local Supabase keys or `.env` required on the end-user machine.
  */
-export async function executeToolViaApi(session, tool, args, confirm = true) {
+export async function executeToolViaApi(session, tool, args, confirm = false) {
     const payload = await accountApiFetch(session, "/api/v1/tools/execute", {
         method: "POST",
         body: JSON.stringify({ tool, args, confirm }),

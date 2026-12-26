@@ -123,9 +123,34 @@ export const accountRoutes: FastifyPluginAsync = async (fastify: FastifyInstance
     };
   });
 
+const HEAVY_ROUTE_WINDOW_MS = 60_000;
+const HEAVY_ROUTE_LIMIT = 5;
+const heavyRouteHits = new Map<string, number[]>();
+
+function checkHeavyRouteLimit(bucketKey: string): number | null {
+  const now = Date.now();
+  const prev = (heavyRouteHits.get(bucketKey) ?? []).filter((t) => now - t < HEAVY_ROUTE_WINDOW_MS);
+  if (prev.length >= HEAVY_ROUTE_LIMIT) {
+    heavyRouteHits.set(bucketKey, prev);
+    return Math.max(1, Math.ceil((HEAVY_ROUTE_WINDOW_MS - (now - prev[0])) / 1000));
+  }
+  prev.push(now);
+  heavyRouteHits.set(bucketKey, prev);
+  return null;
+}
+
   fastify.get("/export", async (request: any, reply) => {
     const session = await requireAccountSession(request, reply);
     if (!session) return;
+
+    const retryAfter = checkHeavyRouteLimit(`export:${session.creds.userId}`);
+    if (retryAfter !== null) {
+      (reply as any).header?.("Retry-After", String(retryAfter));
+      return reply.status(429).send({
+        error: "rate_limited",
+        message: `Export rate limit exceeded (max ${HEAVY_ROUTE_LIMIT}/min). Retry in ${retryAfter}s.`,
+      });
+    }
 
     const parsed = exportQuerySchema.safeParse(request.query);
     if (!parsed.success) {
@@ -233,10 +258,19 @@ export const accountRoutes: FastifyPluginAsync = async (fastify: FastifyInstance
     const session = await requireAccountSession(request, reply);
     if (!session) return;
 
+    const retryAfter = checkHeavyRouteLimit(`sync:${session.creds.userId}`);
+    if (retryAfter !== null) {
+      (reply as any).header?.("Retry-After", String(retryAfter));
+      return reply.status(429).send({
+        error: "rate_limited",
+        message: `Sync rate limit exceeded (max ${HEAVY_ROUTE_LIMIT}/min). Retry in ${retryAfter}s.`,
+      });
+    }
+
     const syncSchema = z.object({
       blxckbook: z.object({
-        contacts: z.array(z.unknown()).optional(),
-        journal_entries: z.array(z.unknown()).optional(),
+        contacts: z.array(z.unknown()).max(500).optional(),
+        journal_entries: z.array(z.unknown()).max(500).optional(),
       }),
     });
 
@@ -290,13 +324,19 @@ export const accountRoutes: FastifyPluginAsync = async (fastify: FastifyInstance
   });
 
   fastify.post("/keys", async (request: any, reply) => {
+    if (request.authMethod === "api_key") {
+      return reply.status(403).send({
+        error: "forbidden",
+        message: "API keys cannot mint new API keys. Use an interactive Clerk session.",
+      });
+    }
     const session = await requireAccountSession(request, reply);
     if (!session) return;
     const name = typeof request.body?.name === "string" ? request.body.name.trim() : "console";
     const loaded = await clerkUser(session.creds.userId);
     if (!loaded) return reply.status(503).send({ error: "misconfigured" });
     const existing = readStoredKeys(loaded.user.privateMetadata);
-    const added = addStoredKey(existing, name);
+    const added = addStoredKey(existing, name, session.creds.userId);
     if ("error" in added) return reply.status(409).send({ error: "limit", message: added.error });
     await loaded.clerk.users.updateUserMetadata(session.creds.userId, {
       privateMetadata: { ...loaded.user.privateMetadata, apiKeys: added.keys },
@@ -320,6 +360,12 @@ export const accountRoutes: FastifyPluginAsync = async (fastify: FastifyInstance
   });
 
   fastify.delete("/keys/:id", async (request: any, reply) => {
+    if (request.authMethod === "api_key") {
+      return reply.status(403).send({
+        error: "forbidden",
+        message: "API keys cannot delete API keys. Use an interactive Clerk session.",
+      });
+    }
     const session = await requireAccountSession(request, reply);
     if (!session) return;
     const loaded = await clerkUser(session.creds.userId);

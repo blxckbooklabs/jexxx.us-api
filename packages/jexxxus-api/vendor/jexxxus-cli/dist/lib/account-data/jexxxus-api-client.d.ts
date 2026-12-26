@@ -14,6 +14,12 @@ export interface AccountExportPayload {
     nxt?: unknown;
     tv?: unknown;
 }
+/**
+ * Strict allowlist validator for credential-bearing JEXXXUS service URLs.
+ * Allows https://*.jexxx.us (or http(s)://localhost|127.0.0.1 for local dev)
+ * and rejects embedded credentials or arbitrary third-party hosts.
+ */
+export declare function validateJexxxusServiceUrl(raw: string, envName: string): string;
 export declare function getJexxxusApiBaseUrl(): string | null;
 export declare function fetchAccountSummaryViaApi(session: AuthenticatedAccountSession, asUserId?: string): Promise<AccountSummary>;
 export declare function executeAccountQueryViaApi(session: AuthenticatedAccountSession, args: AccountQueryArgs): Promise<string>;
