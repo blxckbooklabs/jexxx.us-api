@@ -22,7 +22,6 @@ export const CONTACT_UPDATABLE_FIELDS = [
     "relationship_status",
     "visibility",
     "is_discoverable",
-    "linked_ecosystem_id",
     "priority_level",
     "primary_platform",
     "personality_traits",
@@ -40,7 +39,6 @@ const CONTACT_FIELD_ALIASES = {
     email_address: "email",
     relationshipStatus: "relationship_status",
     isDiscoverable: "is_discoverable",
-    linkedEcosystemId: "linked_ecosystem_id",
     socialLinks: "social_links",
     photoUrl: "photo",
     priorityLevel: "priority_level",
@@ -64,7 +62,7 @@ export function normalizeContactUpdates(updates) {
  * shape BLXCKBOOK contacts use since dxsh.blxckbook.jexxx.us/dxsh.nxt sync
  * triggers keep both in the same column shape for shared fields, but never
  * accept id/user_id/created_at regardless of target. */
-const PROTECTED_FIELDS = new Set(["id", "user_id", "created_at"]);
+const PROTECTED_FIELDS = new Set(["id", "user_id", "created_at", "linked_ecosystem_id"]);
 /**
  * Safe-to-interpolate Clerk-ish user id: prefix + word chars only. Blocks the
  * PostgREST filter-syntax characters (`(`, `)`, `,`, `.`) that could inject

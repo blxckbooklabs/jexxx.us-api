@@ -11,7 +11,7 @@ import type { DashboardTarget } from "../supabase.js";
  * as the export fetchers.
  */
 /** Matches dxsh.blxckbook.jexxx.us + dxsh.nxt.jexxx.us editable contact/vessel columns. */
-export declare const CONTACT_UPDATABLE_FIELDS: readonly ["name", "photo", "notes", "tags", "phone", "email", "social_links", "relationship_status", "visibility", "is_discoverable", "linked_ecosystem_id", "priority_level", "primary_platform", "personality_traits", "urls", "vibe", "engagement_style", "chemistry_notes", "last_interaction_date", "metadata"];
+export declare const CONTACT_UPDATABLE_FIELDS: readonly ["name", "photo", "notes", "tags", "phone", "email", "social_links", "relationship_status", "visibility", "is_discoverable", "priority_level", "primary_platform", "personality_traits", "urls", "vibe", "engagement_style", "chemistry_notes", "last_interaction_date", "metadata"];
 type ContactUpdatableField = (typeof CONTACT_UPDATABLE_FIELDS)[number];
 /** Map camelCase / model aliases to live Postgres column names. */
 export declare function normalizeContactUpdates(updates: Record<string, unknown>): Record<string, unknown>;

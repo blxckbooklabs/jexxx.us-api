@@ -345,6 +345,12 @@ function checkHeavyRouteLimit(bucketKey: string): number | null {
   });
 
   (fastify as any).patch("/keys/:id", async (request: any, reply: any) => {
+    if (request.authMethod === "api_key") {
+      return reply.status(403).send({
+        error: "forbidden",
+        message: "API keys cannot rename API keys. Use an interactive Clerk session.",
+      });
+    }
     const session = await requireAccountSession(request, reply);
     if (!session) return;
     const name = typeof request.body?.name === "string" ? request.body.name : "";
