@@ -11,6 +11,7 @@ RUN apk add --no-cache ffmpeg
 
 # Build stage
 FROM base AS build
+RUN apk add --no-cache bash
 COPY . /usr/src/app
 WORKDIR /usr/src/app
 RUN pnpm install --frozen-lockfile --ignore-scripts
