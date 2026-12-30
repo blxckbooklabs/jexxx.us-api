@@ -25,8 +25,8 @@ FROM base AS production
 ENV CI=true
 COPY --from=build --chown=node:node /usr/src/app /usr/src/app
 WORKDIR /usr/src/app
-# Prune dev dependencies (skip prepare scripts like husky)
-RUN pnpm prune --prod --ignore-scripts && chown -R node:node /usr/src/app
+# Ensure node user owns /usr/src/app (skip pnpm prune --prod which can strip workspace-shared deps like dotenv)
+RUN chown -R node:node /usr/src/app
 ENV PORT=8080
 EXPOSE 8080
 USER node
